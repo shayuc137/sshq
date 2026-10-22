@@ -241,7 +241,8 @@ func recvTransferFrames(w *output.Writer, conn net.Conn, overall time.Time) erro
 		case "result":
 			var result transfer.Result
 			json.Unmarshal(frame.Payload, &result)
-			w.Verbose("transfer engine: " + result.Engine)
+			// The daemon already sent "transfer engine: …" as a verbose frame;
+			// it is the side that chose the engine, so it owns that line.
 			w.Render(&result)
 			return nil
 		case "error":

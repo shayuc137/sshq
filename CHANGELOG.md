@@ -27,6 +27,7 @@ Upload, download and relay all changed. Downloads were the riskier direction: `s
 ### cp daemon path
 
 - `cp` through the daemon no longer hangs forever when the daemon stops responding. The client gives up after 60 seconds without a frame and returns `result_indeterminate` — the transfer may still be running on the daemon side, so the hint does not claim the remote temporary file was cleaned up. An explicit `--timeout` also bounds the client, with a small grace period so the daemon's own, more precise `timeout` report wins the race.
+- `cp -v` through the daemon prints the `transfer engine` line once. The client used to repeat the line the daemon had already sent.
 
 ## v0.4.1 (2026-08-02)
 
