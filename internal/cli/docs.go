@@ -373,7 +373,8 @@ const execTransferAppendix = "---\n" +
 	"| Field | Type | Description |\n" +
 	"|-------|------|-------------|\n" +
 	"| `direction` | string | upload / download / relay |\n" +
-	"| `remote` | string | Remote path |\n" +
+	"| `remote` | string | Remote path where the copy landed (for downloads: the source) |\n" +
+	"| `local` | string | Local path where the copy landed (for uploads: the source); absent for relay |\n" +
 	"| `size` | int | Total bytes transferred |\n" +
 	"| `duration` | string | Human-readable duration |\n" +
 	"| `engine` | string | sftp / raw / sftp→sftp |\n" +

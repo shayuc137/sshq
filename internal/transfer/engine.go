@@ -14,6 +14,7 @@ import (
 type Result struct {
 	Direction string `json:"direction"`
 	Remote    string `json:"remote"`
+	Local     string `json:"local,omitempty"`
 	Size      int64  `json:"size"`
 	Duration  string `json:"duration"`
 	Engine    string `json:"engine"`
@@ -22,12 +23,16 @@ type Result struct {
 
 // Pretty renders a transfer result summary for output.Writer.Render in non-JSON mode.
 func (r *Result) Pretty() string {
+	target := r.Remote
+	if r.Direction == "download" && r.Local != "" {
+		target = r.Local
+	}
 	if r.Files > 1 {
 		return fmt.Sprintf("%s %d files %s %s %s",
-			r.Remote, r.Files, humanize.Bytes(r.Size), r.Duration, r.Engine)
+			target, r.Files, humanize.Bytes(r.Size), r.Duration, r.Engine)
 	}
 	return fmt.Sprintf("%s %s %s %s",
-		r.Remote, humanize.Bytes(r.Size), r.Duration, r.Engine)
+		target, humanize.Bytes(r.Size), r.Duration, r.Engine)
 }
 
 type Engine interface {
@@ -35,7 +40,10 @@ type Engine interface {
 	Download(ctx context.Context, remotePath, localPath string, progress ProgressFunc) (*Result, error)
 	UploadRecursive(ctx context.Context, localDir, remoteDir string, progress ProgressFunc) (*Result, error)
 	DownloadRecursive(ctx context.Context, remoteDir, localDir string, progress ProgressFunc) (*Result, error)
-	PrepareRecursiveDestination(ctx context.Context, remoteDir string) error
+	Stat(ctx context.Context, remotePath string) (PathKind, error)
+	ResolveDestination(ctx context.Context, remoteDst, name string) (string, error)
+	PrepareRecursiveDestination(ctx context.Context, remoteDst, name string) (string, error)
+	ListFiles(ctx context.Context, remoteDir string) ([]string, error)
 	OpenRead(ctx context.Context, remotePath string) (io.ReadCloser, int64, error)
 	OpenWrite(ctx context.Context, remotePath string) (io.WriteCloser, func() error, func(), error)
 	Close() error
@@ -54,7 +62,7 @@ func WithMkdirs() EngineOption {
 }
 
 func NewEngine(client *sshclient.Client, profile *remote.Profile, info func(string), options ...EngineOption) (Engine, error) {
-	opts := engineOptions{windows: profile != nil && profile.IsWindows()}
+	opts := engineOptions{windows: isWindows(profile)}
 	for _, option := range options {
 		option(&opts)
 	}
@@ -63,7 +71,7 @@ func NewEngine(client *sshclient.Client, profile *remote.Profile, info func(stri
 	if err == nil {
 		return eng, nil
 	}
-	if profile != nil && profile.IsWindows() && profile.NeedsStdinInjection() {
+	if isWindows(profile) && profile.NeedsStdinInjection() {
 		return nil, fmt.Errorf("SFTP required on Windows — raw stream fallback not available; enable sftp-server on the remote host")
 	}
 	if info != nil {

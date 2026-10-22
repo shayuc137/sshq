@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -226,5 +227,47 @@ func TestRecvTransferFramesPrefersDaemonTimeoutFrame(t *testing.T) {
 	}
 	if cmdErr.Code != output.CodeTimeout {
 		t.Fatalf("code = %q, want %q — the client fallback preempted the daemon", cmdErr.Code, output.CodeTimeout)
+	}
+}
+
+func TestCpRecursiveParentSourcePreflight(t *testing.T) {
+	for _, src := range []string{"..", "../", "foo/..", `..\`, "host:..", "host:foo/..", `host:C:\foo\..\`} {
+		for _, dst := range []string{"host:/dest/", "./dest/"} {
+			if !strings.HasPrefix(src, "host:") && dst == "./dest/" {
+				continue
+			}
+			t.Run(src+"_"+dst, func(t *testing.T) {
+				cmd := newCpCommand()
+				cmd.SetContext(context.Background())
+				if err := cmd.Flags().Set("recursive", "true"); err != nil {
+					t.Fatal(err)
+				}
+				// No config, writer or connection is installed: validation must precede them.
+				err := cmd.RunE(cmd, []string{src, dst})
+				var ce *output.CmdError
+				if !errors.As(err, &ce) || ce.Code != output.CodeInvalidUsage || ce.Action != "use the directory's own name, or <dir>/. to copy its contents" {
+					t.Fatalf("error = %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestCpDestinationErrorMappings(t *testing.T) {
+	parsed, err := transfer.ParseArgs("src", "host:/dest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		err                error
+		code, hint, action string
+	}{
+		{fmt.Errorf("wrapped: %w", transfer.ErrParentSource), output.CodeInvalidUsage, "wrapped: " + transfer.ErrParentSource.Error(), "use the directory's own name, or <dir>/. to copy its contents"},
+		{fmt.Errorf("wrapped: %w", &transfer.DestinationNotDirError{Path: "/dest"}), output.CodeTransferFailed, "wrapped: destination is not a directory: /dest", ""},
+	} {
+		got := cpErrorToOutput(context.Background(), tt.err, parsed, true)
+		if got.Code != tt.code || got.Hint != tt.hint || got.Action != tt.action {
+			t.Fatalf("error = %+v", got)
+		}
 	}
 }

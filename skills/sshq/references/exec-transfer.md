@@ -41,6 +41,15 @@ Copy files using alias:path syntax to determine direction:
   sshq cp ali:/var/log/app.log ./      download
   sshq cp ali:/data/f.tar rn:/backup/  server-to-server relay
 
+Destinations follow cp/scp. If dst ends in / or is an existing directory, the
+source lands inside it under its own name; otherwise dst is the new name.
+  sshq cp -r ./app ali:/srv/           creates /srv/app/
+  sshq cp -r ./app ali:/srv/app2       creates /srv/app2/ if it does not exist
+  sshq cp -r ./app/. ali:/srv/app2     copies only the contents of ./app
+
+A trailing / always means "inside", so that form gives the same result when
+retried. If that directory does not exist on the remote yet, add --mkdirs.
+
 **Flags:**
 
 ```
@@ -92,7 +101,8 @@ For complex Windows commands, prefer `--script-file <path> --shell powershell`; 
 | Field | Type | Description |
 |-------|------|-------------|
 | `direction` | string | upload / download / relay |
-| `remote` | string | Remote path |
+| `remote` | string | Remote path where the copy landed (for downloads: the source) |
+| `local` | string | Local path where the copy landed (for uploads: the source); absent for relay |
 | `size` | int | Total bytes transferred |
 | `duration` | string | Human-readable duration |
 | `engine` | string | sftp / raw / sftp→sftp |

@@ -118,9 +118,12 @@ Direction is inferred from the `alias:path` syntax:
 sshq cp ./app.tar.gz ali:/tmp/           # upload
 sshq cp ali:/var/log/app.log ./          # download
 sshq cp ali:/data/dump.sql rn:/backup/   # server-to-server relay
+sshq cp -r ./app ali:/srv/               # directory: creates /srv/app/
 ```
 
 Flags: `-r` (recursive), `--mkdirs`, `--no-progress`, `--no-daemon`.
+
+Directories follow `cp -r`/`scp -r`. A destination ending in `/` means "put it inside", so `./app` lands at `/srv/app/`, and running the command again gives the same tree. Prefer that form whenever you might retry. To copy only a directory's contents, write the source as `./app/.`.
 
 `cp` is the one command that ignores the 30-second `--timeout` default: transfer time scales with file size, so a fixed deadline would just cap how large a file can be copied. Pass `--timeout` explicitly if you want a ceiling.
 

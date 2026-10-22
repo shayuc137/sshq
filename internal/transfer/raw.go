@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,6 +32,14 @@ func (e *rawEngine) Name() string { return "raw" }
 func (e *rawEngine) Close() error { return nil }
 
 func (e *rawEngine) Upload(ctx context.Context, localPath, remotePath string, progress ProgressFunc) (*Result, error) {
+	target, err := e.ResolveDestination(ctx, remotePath, filepath.Base(localPath))
+	if err != nil {
+		return nil, err
+	}
+	return e.uploadFile(ctx, localPath, target, progress)
+}
+
+func (e *rawEngine) uploadFile(ctx context.Context, localPath, remotePath string, progress ProgressFunc) (*Result, error) {
 	start := time.Now()
 
 	local, err := os.Open(localPath)
@@ -47,9 +56,6 @@ func (e *rawEngine) Upload(ctx context.Context, localPath, remotePath string, pr
 		return nil, fmt.Errorf("%q is a directory, use --recursive", localPath)
 	}
 
-	if strings.HasSuffix(remotePath, "/") {
-		remotePath += filepath.Base(localPath)
-	}
 	tmpPath := remotePath + ".sshq.tmp"
 	remoteDir := path.Dir(remotePath)
 	if err := e.prepareRemoteParent(remoteDir); err != nil {
@@ -99,6 +105,7 @@ func (e *rawEngine) Upload(ctx context.Context, localPath, remotePath string, pr
 	return &Result{
 		Direction: "upload",
 		Remote:    remotePath,
+		Local:     localPath,
 		Size:      written,
 		Duration:  formatDuration(time.Since(start)),
 		Engine:    e.Name(),
@@ -107,6 +114,14 @@ func (e *rawEngine) Upload(ctx context.Context, localPath, remotePath string, pr
 }
 
 func (e *rawEngine) Download(ctx context.Context, remotePath, localPath string, progress ProgressFunc) (*Result, error) {
+	target, err := resolveLocalTarget(localPath, path.Base(remotePath), false)
+	if err != nil {
+		return nil, err
+	}
+	return e.downloadFile(ctx, remotePath, target, progress)
+}
+
+func (e *rawEngine) downloadFile(ctx context.Context, remotePath, localPath string, progress ProgressFunc) (*Result, error) {
 	start := time.Now()
 
 	size, err := e.remoteFileSize(remotePath)
@@ -114,15 +129,12 @@ func (e *rawEngine) Download(ctx context.Context, remotePath, localPath string, 
 		return nil, fmt.Errorf("remote file not found: %s", remotePath)
 	}
 
-	localStat, statErr := os.Stat(localPath)
-	if statErr == nil && localStat.IsDir() {
-		base := remotePath[strings.LastIndex(remotePath, "/")+1:]
-		localPath = filepath.Join(localPath, base)
-	}
 	tmpPath := localPath + ".sshq.tmp"
 
 	if dir := filepath.Dir(localPath); dir != "." {
-		os.MkdirAll(dir, 0755)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, err
+		}
 	}
 
 	session, err := e.client.NewSession()
@@ -174,6 +186,7 @@ func (e *rawEngine) Download(ctx context.Context, remotePath, localPath string, 
 	return &Result{
 		Direction: "download",
 		Remote:    remotePath,
+		Local:     localPath,
 		Size:      written,
 		Duration:  formatDuration(time.Since(start)),
 		Engine:    e.Name(),
@@ -183,32 +196,39 @@ func (e *rawEngine) Download(ctx context.Context, remotePath, localPath string, 
 
 func (e *rawEngine) UploadRecursive(ctx context.Context, localDir, remoteDir string, progress ProgressFunc) (*Result, error) {
 	start := time.Now()
-	if err := e.PrepareRecursiveDestination(ctx, remoteDir); err != nil {
+	name, err := copyName(filepath.Base(localDir))
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(localDir)
+	if err != nil {
+		return nil, fmt.Errorf("stat local source: %w", err)
+	}
+	if !info.IsDir() {
+		return e.Upload(ctx, localDir, remoteDir, progress)
+	}
+	root, err := e.PrepareRecursiveDestination(ctx, remoteDir, name)
+	if err != nil {
 		return nil, err
 	}
 	var totalSize int64
 	var totalFiles int
-
-	err := filepath.Walk(localDir, func(localPath string, info os.FileInfo, err error) error {
+	err = filepath.Walk(localDir, func(localPath string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		rel, err := filepath.Rel(localDir, localPath)
 		if err != nil {
 			return err
 		}
+		remotePath := path.Join(root, filepath.ToSlash(rel))
 		if info.IsDir() {
-			if rel == "." {
-				return nil
-			}
-			return e.remoteMkdirAll(remoteDir + "/" + filepath.ToSlash(rel))
+			return e.remoteMkdirAll(remotePath)
 		}
-		remotePath := remoteDir + "/" + filepath.ToSlash(rel)
-
-		r, err := e.Upload(ctx, localPath, remotePath, progress)
+		r, err := e.uploadFile(ctx, localPath, remotePath, progress)
 		if err != nil {
 			return fmt.Errorf("upload %s: %w", rel, err)
 		}
@@ -216,14 +236,13 @@ func (e *rawEngine) UploadRecursive(ctx context.Context, localDir, remoteDir str
 		totalFiles++
 		return nil
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
 	return &Result{
 		Direction: "upload",
-		Remote:    remoteDir,
+		Remote:    root,
+		Local:     localDir,
 		Size:      totalSize,
 		Duration:  formatDuration(time.Since(start)),
 		Engine:    e.Name(),
@@ -232,33 +251,54 @@ func (e *rawEngine) UploadRecursive(ctx context.Context, localDir, remoteDir str
 }
 
 func (e *rawEngine) DownloadRecursive(ctx context.Context, remoteDir, localDir string, progress ProgressFunc) (*Result, error) {
-	files, err := e.remoteListFiles(remoteDir)
-	if err != nil {
-		return nil, fmt.Errorf("list remote directory: %w", err)
-	}
-
 	start := time.Now()
+
+	name, err := copyName(path.Base(remoteDir))
+	if err != nil {
+		return nil, err
+	}
+	kind, err := e.Stat(ctx, remoteDir)
+	if err != nil {
+		return nil, err
+	}
+	if kind == PathMissing {
+		return nil, fmt.Errorf("remote source %s: %w", remoteDir, os.ErrNotExist)
+	}
+	if kind == PathFile {
+		return e.Download(ctx, remoteDir, localDir, progress)
+	}
+	root, err := resolveLocalTarget(localDir, name, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(root, 0755); err != nil {
+		return nil, err
+	}
 	var totalSize int64
 	var totalFiles int
 
-	for _, remotePath := range files {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+	files, err := e.ListFiles(ctx, remoteDir)
+	if err != nil {
+		return nil, fmt.Errorf("list remote directory: %w", err)
+	}
+	for _, rel := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		rel := strings.TrimPrefix(remotePath, remoteDir+"/")
-		localPath := filepath.Join(localDir, rel)
+		remotePath := path.Join(remoteDir, rel)
+		localPath := filepath.Join(root, filepath.FromSlash(rel))
 
-		r, err := e.Download(ctx, remotePath, localPath, progress)
+		r, err := e.downloadFile(ctx, remotePath, localPath, progress)
 		if err != nil {
 			return nil, fmt.Errorf("download %s: %w", rel, err)
 		}
 		totalSize += r.Size
 		totalFiles++
 	}
-
 	return &Result{
 		Direction: "download",
 		Remote:    remoteDir,
+		Local:     root,
 		Size:      totalSize,
 		Duration:  formatDuration(time.Since(start)),
 		Engine:    e.Name(),
@@ -266,16 +306,26 @@ func (e *rawEngine) DownloadRecursive(ctx context.Context, remoteDir, localDir s
 	}, nil
 }
 
-func (e *rawEngine) PrepareRecursiveDestination(_ context.Context, remoteDir string) error {
-	remoteDir = strings.TrimRight(remoteDir, "/")
-	if err := e.prepareRemoteParent(path.Dir(remoteDir)); err != nil {
-		return err
+func (e *rawEngine) ResolveDestination(ctx context.Context, remoteDst, name string) (string, error) {
+	return resolveRemoteTarget(ctx, remoteDst, name, false, e.Stat)
+}
+
+func (e *rawEngine) PrepareRecursiveDestination(ctx context.Context, remoteDst, name string) (string, error) {
+	root, err := resolveRemoteTarget(ctx, remoteDst, name, true, e.Stat)
+	if err != nil {
+		return "", err
 	}
-	if err := e.remoteMkdirAll(remoteDir); err != nil {
-		return fmt.Errorf("create remote destination directory %s: %w", remoteDir, err)
+	root = path.Clean(root)
+	if err := e.prepareRemoteParent(path.Dir(root)); err != nil {
+		return "", err
 	}
+	if err := e.remoteMkdirAll(root); err != nil {
+		return "", fmt.Errorf("create remote destination directory %s: %w", root, err)
+	}
+	// Once the requested root is admitted, directories beneath it are part of
+	// the recursive copy rather than user-requested parent creation.
 	e.mkdirs = true
-	return nil
+	return root, nil
 }
 
 func (e *rawEngine) OpenRead(_ context.Context, remotePath string) (io.ReadCloser, int64, error) {
@@ -343,13 +393,23 @@ func (e *rawEngine) OpenWrite(_ context.Context, remotePath string) (io.WriteClo
 	return writer, commit, rollback, nil
 }
 
+// rawDestIsDirExit tags the guard in remoteRename. mv -f onto a directory
+// moves the temp file inside it and exits 0, so the copy would report success
+// while the file sits at dst/<name>.sshq.tmp.
+const rawDestIsDirExit = 3
+
 func (e *rawEngine) remoteRename(src, dst string) error {
 	session, err := e.client.NewSession()
 	if err != nil {
 		return err
 	}
 	defer session.Close()
-	return session.Run(fmt.Sprintf("mv -f '%s' '%s'", shellEscape(src), shellEscape(dst)))
+	err = session.Run(fmt.Sprintf("if [ -d '%[2]s' ]; then exit %[3]d; fi; mv -f '%[1]s' '%[2]s'", shellEscape(src), shellEscape(dst), rawDestIsDirExit))
+	var exitErr *ssh.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitStatus() == rawDestIsDirExit {
+		return fmt.Errorf("%w: %s", ErrDestinationIsDir, dst)
+	}
+	return err
 }
 
 func (e *rawEngine) prepareRemoteParent(remoteDir string) error {
@@ -463,4 +523,54 @@ type sessionWriter struct {
 func (w *sessionWriter) Write(p []byte) (int, error) { return w.writer.Write(p) }
 func (w *sessionWriter) Close() error {
 	return w.writer.Close()
+}
+
+func (e *rawEngine) Stat(ctx context.Context, remotePath string) (PathKind, error) {
+	if err := ctx.Err(); err != nil {
+		return PathMissing, err
+	}
+	session, err := e.client.NewSession()
+	if err != nil {
+		return PathMissing, err
+	}
+	defer session.Close()
+	stop := context.AfterFunc(ctx, func() { session.Close() })
+	defer stop()
+	quoted := shellEscape(trimRemoteSeparators(remotePath))
+	out, err := session.Output(fmt.Sprintf("if [ -d '%s' ]; then printf dir; elif [ -e '%s' ]; then printf file; else printf missing; fi", quoted, quoted))
+	if err != nil {
+		return PathMissing, fmt.Errorf("stat remote path %s: %w", remotePath, err)
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "dir":
+		return PathDir, nil
+	case "file":
+		return PathFile, nil
+	case "missing":
+		return PathMissing, nil
+	default:
+		return PathMissing, fmt.Errorf("unexpected remote stat response: %q", out)
+	}
+}
+
+func (e *rawEngine) ListFiles(ctx context.Context, remoteDir string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	paths, err := e.remoteListFiles(remoteDir)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		rel, ok := relUnder(remoteDir, p)
+		if !ok {
+			return nil, fmt.Errorf("remote path %q is outside source %q", p, remoteDir)
+		}
+		files = append(files, rel)
+	}
+	return files, nil
 }

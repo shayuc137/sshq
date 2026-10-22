@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### BREAKING: `cp -r` destination follows cp/scp
+
+`cp -r ./keepwarm host:mods/` used to pour the contents of `keepwarm` straight into `mods/`, whatever `mods` was. It now behaves like `cp -r` and `scp -r`:
+
+- If the destination ends in `/` or is an existing directory, the source lands inside it. The example above now creates `mods/keepwarm/`.
+- If the destination does not exist, it is created and becomes the copy: `host:mods/kw` gives `mods/kw/`.
+- A source ending in `/.` copies only its contents. Write `./keepwarm/.` to get the old behavior back.
+- An existing destination that is not a directory is an error. A source ending in `..` is rejected before connecting, because the copy would land outside the destination you named.
+
+One deliberate departure from GNU cp: a destination written as `dst/` always means "inside `dst`". If `dst` is missing on the remote side, the copy fails unless you pass `--mkdirs`. That keeps the `dst/` form safe to retry, since a second run produces the same tree. `cp -r src newname` does not have that property: the second run nests a copy at `newname/src`.
+
+Upload, download and relay all changed. Downloads were the riskier direction: `sshq cp -r host:/x/dir ./` used to spread the remote files across the current directory.
+
+### cp destination fixes
+
+- Single-file and recursive copies resolve the destination through one shared rule. Before this, the raw engine ignored an existing remote directory unless the path ended in `/`, relay checked for a trailing `/` before converting Windows backslashes, and downloading to a missing `dir/` wrote to a broken path.
+- `cp -r` on a regular file copies it as a plain file, as cp and scp do.
+- A file no longer replaces a directory of the same name at the destination. SFTP used to delete that directory when it was empty, and the raw engine reported success while the file sat inside it as `<name>.sshq.tmp`. Both now fail with `cannot overwrite a directory with a file`, as cp does.
+- A trailing `/` on the source no longer garbles relay paths (`/a/` to `/b` used to write `/bx`) or raw-engine downloads.
+- Relay accepts a Windows host as the source. Source files used to be listed with `find`, which Windows does not have; each engine now lists its own side.
+- The JSON result has a new `local` field. For downloads it is where the files actually landed, and pretty output shows it as well. For uploads it is the local source.
+
 ### cp daemon path
 
 - `cp` through the daemon no longer hangs forever when the daemon stops responding. The client gives up after 60 seconds without a frame and returns `result_indeterminate` — the transfer may still be running on the daemon side, so the hint does not claim the remote temporary file was cleaned up. An explicit `--timeout` also bounds the client, with a small grace period so the daemon's own, more precise `timeout` report wins the race.

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -37,6 +36,14 @@ func (e *sftpEngine) Close() error {
 }
 
 func (e *sftpEngine) Upload(ctx context.Context, localPath, remotePath string, progress ProgressFunc) (*Result, error) {
+	target, err := e.ResolveDestination(ctx, remotePath, filepath.Base(localPath))
+	if err != nil {
+		return nil, err
+	}
+	return e.uploadFile(ctx, localPath, target, progress)
+}
+
+func (e *sftpEngine) uploadFile(ctx context.Context, localPath, remotePath string, progress ProgressFunc) (*Result, error) {
 	start := time.Now()
 
 	local, err := os.Open(localPath)
@@ -53,7 +60,6 @@ func (e *sftpEngine) Upload(ctx context.Context, localPath, remotePath string, p
 		return nil, fmt.Errorf("%q is a directory, use --recursive", localPath)
 	}
 
-	remotePath = e.resolveRemotePath(remotePath, filepath.Base(localPath))
 	tmpPath := remotePath + ".sshq.tmp"
 
 	if err := e.prepareRemoteParent(remotePath); err != nil {
@@ -83,6 +89,7 @@ func (e *sftpEngine) Upload(ctx context.Context, localPath, remotePath string, p
 	return &Result{
 		Direction: "upload",
 		Remote:    remotePath,
+		Local:     localPath,
 		Size:      written,
 		Duration:  formatDuration(time.Since(start)),
 		Engine:    e.Name(),
@@ -91,6 +98,15 @@ func (e *sftpEngine) Upload(ctx context.Context, localPath, remotePath string, p
 }
 
 func (e *sftpEngine) Download(ctx context.Context, remotePath, localPath string, progress ProgressFunc) (*Result, error) {
+	remotePath = e.normalizeRemotePath(remotePath)
+	target, err := resolveLocalTarget(localPath, path.Base(remotePath), false)
+	if err != nil {
+		return nil, err
+	}
+	return e.downloadFile(ctx, remotePath, target, progress)
+}
+
+func (e *sftpEngine) downloadFile(ctx context.Context, remotePath, localPath string, progress ProgressFunc) (*Result, error) {
 	start := time.Now()
 	remotePath = e.normalizeRemotePath(remotePath)
 
@@ -108,11 +124,12 @@ func (e *sftpEngine) Download(ctx context.Context, remotePath, localPath string,
 		return nil, fmt.Errorf("%q is a directory, use --recursive", remotePath)
 	}
 
-	localPath = resolveLocalDir(localPath, stat.Name())
 	tmpPath := localPath + ".sshq.tmp"
 
 	if dir := filepath.Dir(localPath); dir != "." {
-		os.MkdirAll(dir, 0755)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, err
+		}
 	}
 
 	local, err := os.Create(tmpPath)
@@ -138,6 +155,7 @@ func (e *sftpEngine) Download(ctx context.Context, remotePath, localPath string,
 	return &Result{
 		Direction: "download",
 		Remote:    remotePath,
+		Local:     localPath,
 		Size:      written,
 		Duration:  formatDuration(time.Since(start)),
 		Engine:    e.Name(),
@@ -147,33 +165,39 @@ func (e *sftpEngine) Download(ctx context.Context, remotePath, localPath string,
 
 func (e *sftpEngine) UploadRecursive(ctx context.Context, localDir, remoteDir string, progress ProgressFunc) (*Result, error) {
 	start := time.Now()
-	remoteDir = e.normalizeRemotePath(remoteDir)
-	if err := e.PrepareRecursiveDestination(ctx, remoteDir); err != nil {
+	name, err := copyName(filepath.Base(localDir))
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(localDir)
+	if err != nil {
+		return nil, fmt.Errorf("stat local source: %w", err)
+	}
+	if !info.IsDir() {
+		return e.Upload(ctx, localDir, remoteDir, progress)
+	}
+	root, err := e.PrepareRecursiveDestination(ctx, remoteDir, name)
+	if err != nil {
 		return nil, err
 	}
 	var totalSize int64
 	var totalFiles int
-
-	err := filepath.Walk(localDir, func(localPath string, info os.FileInfo, err error) error {
+	err = filepath.Walk(localDir, func(localPath string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-
 		rel, err := filepath.Rel(localDir, localPath)
 		if err != nil {
 			return err
 		}
-		remotePath := path.Join(remoteDir, filepath.ToSlash(rel))
-
+		remotePath := path.Join(root, filepath.ToSlash(rel))
 		if info.IsDir() {
-			e.client.MkdirAll(remotePath)
-			return nil
+			return e.client.MkdirAll(remotePath)
 		}
-
-		r, err := e.Upload(ctx, localPath, remotePath, progress)
+		r, err := e.uploadFile(ctx, localPath, remotePath, progress)
 		if err != nil {
 			return fmt.Errorf("upload %s: %w", rel, err)
 		}
@@ -181,14 +205,13 @@ func (e *sftpEngine) UploadRecursive(ctx context.Context, localDir, remoteDir st
 		totalFiles++
 		return nil
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
 	return &Result{
 		Direction: "upload",
-		Remote:    remoteDir,
+		Remote:    root,
+		Local:     localDir,
 		Size:      totalSize,
 		Duration:  formatDuration(time.Since(start)),
 		Engine:    e.Name(),
@@ -199,41 +222,62 @@ func (e *sftpEngine) UploadRecursive(ctx context.Context, localDir, remoteDir st
 func (e *sftpEngine) DownloadRecursive(ctx context.Context, remoteDir, localDir string, progress ProgressFunc) (*Result, error) {
 	start := time.Now()
 	remoteDir = e.normalizeRemotePath(remoteDir)
+	name, err := remoteCopyName(remoteDir, e.windows)
+	if err != nil {
+		return nil, err
+	}
+	kind, err := e.Stat(ctx, remoteDir)
+	if err != nil {
+		return nil, err
+	}
+	if kind == PathMissing {
+		return nil, fmt.Errorf("remote source %s: %w", remoteDir, os.ErrNotExist)
+	}
+	if kind == PathFile {
+		return e.Download(ctx, remoteDir, localDir, progress)
+	}
+	root, err := resolveLocalTarget(localDir, name, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(root, 0755); err != nil {
+		return nil, err
+	}
 	var totalSize int64
 	var totalFiles int
 
 	walker := e.client.Walk(remoteDir)
 	for walker.Step() {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		if err := walker.Err(); err != nil {
 			return nil, err
 		}
-
 		remotePath := walker.Path()
-		rel, err := filepath.Rel(remoteDir, remotePath)
-		if err != nil {
-			continue
+		rel, ok := relUnder(remoteDir, remotePath)
+		if !ok {
+			return nil, fmt.Errorf("remote path %q is outside source %q", remotePath, remoteDir)
 		}
-		localPath := filepath.Join(localDir, rel)
-
+		localPath := filepath.Join(root, filepath.FromSlash(rel))
 		if walker.Stat().IsDir() {
-			os.MkdirAll(localPath, 0755)
+			if err := os.MkdirAll(localPath, 0755); err != nil {
+				return nil, err
+			}
 			continue
 		}
 
-		r, err := e.Download(ctx, remotePath, localPath, progress)
+		r, err := e.downloadFile(ctx, remotePath, localPath, progress)
 		if err != nil {
 			return nil, fmt.Errorf("download %s: %w", rel, err)
 		}
 		totalSize += r.Size
 		totalFiles++
 	}
-
 	return &Result{
 		Direction: "download",
 		Remote:    remoteDir,
+		Local:     root,
 		Size:      totalSize,
 		Duration:  formatDuration(time.Since(start)),
 		Engine:    e.Name(),
@@ -241,18 +285,28 @@ func (e *sftpEngine) DownloadRecursive(ctx context.Context, remoteDir, localDir 
 	}, nil
 }
 
-func (e *sftpEngine) PrepareRecursiveDestination(_ context.Context, remoteDir string) error {
-	remoteDir = strings.TrimRight(e.normalizeRemotePath(remoteDir), "/")
-	if err := e.prepareRemoteParent(remoteDir); err != nil {
-		return err
+func (e *sftpEngine) ResolveDestination(ctx context.Context, remoteDst, name string) (string, error) {
+	return resolveRemoteTarget(ctx, e.normalizeRemotePath(remoteDst), name, false, e.Stat)
+}
+
+func (e *sftpEngine) PrepareRecursiveDestination(ctx context.Context, remoteDst, name string) (string, error) {
+	root, err := resolveRemoteTarget(ctx, e.normalizeRemotePath(remoteDst), name, true, e.Stat)
+	if err != nil {
+		return "", err
 	}
-	if err := e.client.MkdirAll(remoteDir); err != nil {
-		return fmt.Errorf("create remote destination directory %s: %w", remoteDir, err)
+	root = cleanRemoteDestination(root, e.windows)
+	if !isRemoteRoot(root, e.windows) {
+		if err := e.prepareRemoteParent(root); err != nil {
+			return "", err
+		}
+	}
+	if err := e.client.MkdirAll(root); err != nil {
+		return "", fmt.Errorf("create remote destination directory %s: %w", root, err)
 	}
 	// Once the requested root is admitted, directories beneath it are part of
 	// the recursive copy rather than user-requested parent creation.
 	e.mkdirs = true
-	return nil
+	return root, nil
 }
 
 func (e *sftpEngine) OpenRead(_ context.Context, remotePath string) (io.ReadCloser, int64, error) {
@@ -326,27 +380,58 @@ func (e *sftpEngine) atomicRename(src, dst string) error {
 	if err := e.client.PosixRename(src, dst); err == nil {
 		return nil
 	}
+	// Remove deletes empty directories too, so without this check an empty
+	// directory at dst would be silently replaced by the file.
+	if info, err := e.client.Stat(dst); err == nil && info.IsDir() {
+		return fmt.Errorf("%w: %s", ErrDestinationIsDir, dst)
+	}
 	e.client.Remove(dst)
 	return e.client.Rename(src, dst)
 }
 
-func (e *sftpEngine) resolveRemotePath(remotePath, basename string) string {
-	remotePath = e.normalizeRemotePath(remotePath)
-	if strings.HasSuffix(remotePath, "/") {
-		return path.Join(remotePath, basename)
-	}
-	stat, err := e.client.Stat(remotePath)
-	if err == nil && stat.IsDir() {
-		return path.Join(remotePath, basename)
-	}
-	return remotePath
+func (e *sftpEngine) normalizeRemotePath(remotePath string) string {
+	return normalizeRemotePath(remotePath, e.windows)
 }
 
-func (e *sftpEngine) normalizeRemotePath(remotePath string) string {
-	if e.windows {
-		return strings.ReplaceAll(remotePath, `\`, "/")
+func (e *sftpEngine) Stat(ctx context.Context, remotePath string) (PathKind, error) {
+	if err := ctx.Err(); err != nil {
+		return PathMissing, err
 	}
-	return remotePath
+	remotePath = remoteStatPath(e.normalizeRemotePath(remotePath), e.windows)
+	info, err := e.client.Stat(remotePath)
+	if os.IsNotExist(err) {
+		return PathMissing, nil
+	}
+	if err != nil {
+		return PathMissing, fmt.Errorf("stat remote path %s: %w", remotePath, err)
+	}
+	if info.IsDir() {
+		return PathDir, nil
+	}
+	return PathFile, nil
+}
+
+func (e *sftpEngine) ListFiles(ctx context.Context, remoteDir string) ([]string, error) {
+	remoteDir = e.normalizeRemotePath(remoteDir)
+	var files []string
+	walker := e.client.Walk(remoteDir)
+	for walker.Step() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := walker.Err(); err != nil {
+			return nil, err
+		}
+		if walker.Stat().IsDir() {
+			continue
+		}
+		rel, ok := relUnder(remoteDir, walker.Path())
+		if !ok {
+			return nil, fmt.Errorf("remote path %q is outside source %q", walker.Path(), remoteDir)
+		}
+		files = append(files, rel)
+	}
+	return files, nil
 }
 
 func (e *sftpEngine) prepareRemoteParent(remotePath string) error {
@@ -375,12 +460,4 @@ func prepareSFTPRemoteParent(remotePath string, mkdirs bool, stat func(string) (
 		return &RemoteParentMissingError{Path: remoteDir}
 	}
 	return nil
-}
-
-func resolveLocalDir(localPath, basename string) string {
-	stat, err := os.Stat(localPath)
-	if err == nil && stat.IsDir() {
-		return filepath.Join(localPath, basename)
-	}
-	return localPath
 }

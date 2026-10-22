@@ -27,12 +27,27 @@ func newCpCommand() *cobra.Command {
 		Long: `Copy files using alias:path syntax to determine direction:
   sshq cp local.txt ali:/tmp/          upload
   sshq cp ali:/var/log/app.log ./      download
-  sshq cp ali:/data/f.tar rn:/backup/  server-to-server relay`,
+  sshq cp ali:/data/f.tar rn:/backup/  server-to-server relay
+
+Destinations follow cp/scp. If dst ends in / or is an existing directory, the
+source lands inside it under its own name; otherwise dst is the new name.
+  sshq cp -r ./app ali:/srv/           creates /srv/app/
+  sshq cp -r ./app ali:/srv/app2       creates /srv/app2/ if it does not exist
+  sshq cp -r ./app/. ali:/srv/app2     copies only the contents of ./app
+
+A trailing / always means "inside", so that form gives the same result when
+retried. If that directory does not exist on the remote yet, add --mkdirs.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			parsed, err := transfer.ParseArgs(args[0], args[1])
 			if err != nil {
 				return output.Errorf(err.Error(), "usage: sshq cp <src> <dst>").WithCode(output.CodeInvalidUsage)
+			}
+			recursive, _ := cmd.Flags().GetBool("recursive")
+			if recursive {
+				if err := transfer.ValidateRecursiveSource(parsed.Src.Path); err != nil {
+					return cpErrorToOutput(cmd.Context(), err, parsed, true)
+				}
 			}
 
 			store := configFrom(cmd.Context())
@@ -41,7 +56,6 @@ func newCpCommand() *cobra.Command {
 			}
 
 			w := writerFrom(cmd.Context())
-			recursive, _ := cmd.Flags().GetBool("recursive")
 			mkdirs, _ := cmd.Flags().GetBool("mkdirs")
 			noDaemon, _ := cmd.Flags().GetBool("no-daemon")
 			// Copy duration scales with payload size, so the root 30s default is
@@ -441,6 +455,13 @@ func transferEngineOptions(mkdirs bool) []transfer.EngineOption {
 }
 
 func cpErrorToOutput(ctx context.Context, err error, parsed transfer.ParsedArgs, recursive bool) *output.CmdError {
+	if errors.Is(err, transfer.ErrParentSource) {
+		return output.Errorf(err.Error(), "use the directory's own name, or <dir>/. to copy its contents").WithCode(output.CodeInvalidUsage)
+	}
+	var notDir *transfer.DestinationNotDirError
+	if errors.As(err, &notDir) {
+		return output.Errorf(err.Error(), "").WithCode(output.CodeTransferFailed)
+	}
 	operation := "transfer"
 	tempState := "temporary file cleaned up"
 	if parsed.Direction == transfer.Relay {
