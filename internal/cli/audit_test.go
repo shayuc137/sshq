@@ -25,8 +25,8 @@ func TestAuditCommandPretty(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	xdg := filepath.Join(dir, "xdg")
-	if err := os.MkdirAll(filepath.Join(xdg, "sshq"), 0700); err != nil {
+	configDir := filepath.Join(setTestConfigDir(t), "sshq")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 	configBody := "Host ali\n  HostName 192.0.2.10\n  User tester\n"
@@ -35,10 +35,9 @@ func TestAuditCommandPretty(t *testing.T) {
 		t.Fatalf("WriteFile ssh config: %v", err)
 	}
 	appConfig := "[audit]\npath = " + quoteTOML(auditPath) + "\n"
-	if err := os.WriteFile(filepath.Join(xdg, "sshq", appconfig.FileName), []byte(appConfig), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, appconfig.FileName), []byte(appConfig), 0600); err != nil {
 		t.Fatalf("WriteFile app config: %v", err)
 	}
-	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("SSHQ_CONFIG", sshConfig)
 
 	var out, errOut bytes.Buffer

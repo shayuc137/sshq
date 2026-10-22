@@ -81,6 +81,9 @@ func TestReconcileAuditLifecycle(t *testing.T) {
 	if !enabled || logger == nil {
 		t.Fatalf("after re-enable: enabled=%v logger=%v, want enabled with logger", enabled, logger != nil)
 	}
+	// Windows refuses to delete an open file, so TempDir cleanup fails unless
+	// the logger the daemon still holds is closed first.
+	t.Cleanup(func() { logger.Close() })
 }
 
 // TestReconcileAuditInvalidPathFailsClosed: M4 + C1. If the new audit config

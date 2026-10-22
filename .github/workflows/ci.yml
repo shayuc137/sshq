@@ -30,10 +30,15 @@ jobs:
       - name: Build
         run: go build -o sshq ./cmd/sshq/
 
-  updater-platform:
+  platform:
+    # Ubuntu runs the full suite in the test job. These are the platforms where
+    # config directories, path separators and open-file semantics differ; until
+    # 2026-10 only internal/updater ran here, so Windows/macOS test isolation
+    # bugs went unnoticed.
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -42,5 +47,5 @@ jobs:
         with:
           go-version: "1.26"
 
-      - name: Test updater platform behavior
-        run: go test -race -v ./internal/updater
+      - name: Test
+        run: go test -race ./...

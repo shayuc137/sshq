@@ -1,0 +1,3 @@
+# Golden and contract tests compare against "\n"; Windows checkouts default to
+# core.autocrlf=true and would otherwise turn every text file into CRLF.
+* text=auto eol=lf
