@@ -34,6 +34,7 @@ type Cache struct {
 	fileMtime    time.Time
 	fileSize     int64
 	statWarnOnce sync.Once
+	dirWarnOnce  sync.Once
 }
 
 func WithCachePath(path string) CacheOption {
@@ -66,7 +67,7 @@ func NewCache(ttl time.Duration, opts ...CacheOption) (*Cache, error) {
 		data: make(map[string]*Profile),
 	}
 	if err := os.MkdirAll(filepath.Dir(c.path), 0755); err != nil {
-		c.warn("profile cache directory unavailable: " + err.Error())
+		c.warnDir(err)
 	}
 	c.Load()
 	return c, nil
@@ -175,7 +176,7 @@ func (c *Cache) saveLocked() {
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(c.path), 0755); err != nil {
-		c.warn("profile cache directory unavailable: " + err.Error())
+		c.warnDir(err)
 		return
 	}
 
@@ -231,9 +232,14 @@ func (c *Cache) maybeReload() {
 	info, err := os.Stat(c.path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			// Disk is the source of truth: a missing file means an empty
-			// cache (never created, or removed out from under us).
-			if len(c.data) > 0 {
+			// Disk is the source of truth once we have seen the file: if it
+			// was there and is gone, another process cleared it and our copy
+			// is stale. If we never managed to write it, there is nothing on
+			// disk to defer to, and dropping memory would turn an unwritable
+			// cache directory into no cache at all. Windows reports a path
+			// under a regular file as not-exist rather than ENOTDIR, so this
+			// branch is also where that case lands.
+			if !c.fileMtime.IsZero() {
 				c.data = make(map[string]*Profile)
 			}
 			c.fileMtime = time.Time{}
@@ -246,6 +252,14 @@ func (c *Cache) maybeReload() {
 	if !info.ModTime().Equal(c.fileMtime) || info.Size() != c.fileSize {
 		c.loadLocked()
 	}
+}
+
+// warnDir reports an unusable cache directory once per Cache: the condition
+// persists, and repeating it on every Put only fills an agent's stderr.
+func (c *Cache) warnDir(err error) {
+	c.dirWarnOnce.Do(func() {
+		c.warn("profile cache directory unavailable: " + err.Error())
+	})
 }
 
 func (c *Cache) warnStat(err error) {

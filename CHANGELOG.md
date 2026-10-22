@@ -24,6 +24,10 @@ Upload, download and relay all changed. Downloads were the riskier direction: `s
 - Relay accepts a Windows host as the source. Source files used to be listed with `find`, which Windows does not have; each engine now lists its own side.
 - The JSON result has a new `local` field. For downloads it is where the files actually landed, and pretty output shows it as well. For uploads it is the local source.
 
+### Profile cache
+
+- When the profile cache directory cannot be created (for example a read-only `~/.config/sshq`), detected shell profiles now stay cached in memory for the life of the process instead of being dropped on every lookup, and the warning prints once instead of on every save.
+
 ### cp daemon path
 
 - `cp` through the daemon no longer hangs forever when the daemon stops responding. The client gives up after 60 seconds without a frame and returns `result_indeterminate` — the transfer may still be running on the daemon side, so the hint does not claim the remote temporary file was cleaned up. An explicit `--timeout` also bounds the client, with a small grace period so the daemon's own, more precise `timeout` report wins the race.

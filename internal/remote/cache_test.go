@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +159,11 @@ func TestCacheStatFailureFallsBackToMemory(t *testing.T) {
 	if _, ok := cache.Get("memory.example", "22"); !ok {
 		t.Fatal("memory entry missing after stat/save failure")
 	}
+	if runtime.GOOS == "windows" {
+		// Windows reports a path under a regular file as not-exist rather
+		// than ENOTDIR, so there is no stat failure to warn about.
+		return
+	}
 	statWarnings := 0
 	for _, warning := range warnings {
 		if strings.Contains(warning, "stat failed") {
@@ -166,6 +172,56 @@ func TestCacheStatFailureFallsBackToMemory(t *testing.T) {
 	}
 	if statWarnings != 1 {
 		t.Fatalf("warnings = %v, want exactly one stat warning", warnings)
+	}
+}
+
+// An unwritable cache directory used to make every Get drop the entry Put had
+// just stored: stat said not-exist, and not-exist was read as "cleared by
+// another process" even though nothing had ever reached the disk.
+func TestCacheUnwritableDirKeepsMemoryAndWarnsOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission bits do not block creation on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permission bits")
+	}
+	parent := filepath.Join(t.TempDir(), "sshq")
+	if err := os.Mkdir(parent, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(parent, 0700) })
+	var warnings []string
+	cache, err := NewCache(time.Hour,
+		WithCachePath(filepath.Join(parent, "cache", "profiles.json")),
+		WithCacheInfo(func(msg string) { warnings = append(warnings, msg) }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cache.Put("a.example", "22", testProfile())
+	cache.Put("b.example", "22", testProfile())
+	for _, host := range []string{"a.example", "b.example"} {
+		if _, ok := cache.Get(host, "22"); !ok {
+			t.Fatalf("%s missing from memory after save failure", host)
+		}
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "directory unavailable") {
+		t.Fatalf("warnings = %q, want one directory warning", warnings)
+	}
+}
+
+// Keeping memory-only entries must not weaken the cross-process rule: once the
+// file has been seen, its removal (sshq cache clear elsewhere) clears memory.
+func TestCacheDropsMemoryWhenFileRemoved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "profiles.json")
+	cache := newTestCache(t, path)
+	cache.Put("x.example", "22", testProfile())
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cache.Get("x.example", "22"); ok {
+		t.Fatal("entry survived removal of the cache file")
 	}
 }
 
