@@ -127,7 +127,7 @@ Directories follow `cp -r`/`scp -r`. A destination ending in `/` means "put it i
 
 `cp` is the one command that ignores the 30-second `--timeout` default: transfer time scales with file size, so a fixed deadline would just cap how large a file can be copied. Pass `--timeout` explicitly if you want a ceiling.
 
-A wedged transfer has no ceiling either. If the remote stops responding mid-copy, `cp` waits indefinitely, and `--timeout` will not rescue it — the deadline is checked between chunks, and a stuck read never reaches the next chunk. Wrap the call in your own timeout if a hang would block you.
+A wedged transfer is only partly bounded. If the remote stops responding mid-copy, `--timeout` will not rescue it: the deadline is checked between chunks, and a stuck read never reaches the next chunk. Through the daemon, `cp` gives up after 60 seconds without progress and returns `result_indeterminate`; the copy may still be running, so check the remote before retrying. With `--no-daemon` or no daemon running it waits indefinitely, so wrap the call in your own timeout if a hang would block you.
 
 Transfer engine: tries SFTP first, falls back to raw SSH byte stream when the remote lacks sftp-server (e.g. OpenWrt BusyBox). Server-to-server relay streams through the local host without writing a temp file.
 

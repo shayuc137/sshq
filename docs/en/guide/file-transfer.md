@@ -53,9 +53,9 @@ Download into a local directory:
 sshq cp web-1:/var/log/app.log ./logs/
 ```
 
-If the destination ends with `/`, `sshq` keeps the source file name. If the destination includes a file name, `sshq` writes to that path.
+If the destination ends with `/` or is an existing directory, `sshq` writes inside it and keeps the source file name. Otherwise the destination is the file to write.
 
-During transfer, progress is written to stderr and the final result is written to stdout. In JSON mode, the final result includes direction, remote path, size, duration, engine, and file count.
+During transfer, progress is written to stderr and the final result is written to stdout. In JSON mode, the final result includes direction, size, duration, engine, file count, and the `remote` and `local` paths. For uploads and relays `remote` is where the copy landed; for downloads `local` is.
 
 `sshq` writes to a temporary path first and renames it after the copy succeeds. This avoids leaving a partially written final file when a transfer is cancelled or fails.
 
@@ -83,22 +83,33 @@ The `action` field contains the exact retry command with `--mkdirs` added.
 
 ## Copy Directories
 
-Use `-r` or `--recursive` for directories:
+Use `-r` or `--recursive` for directories. The destination follows the same rule as `cp -r` and `scp -r`:
+
+- If the destination ends with `/` or is an existing directory, the source directory is created inside it under its own name.
+- If the destination does not exist, it is created and becomes the copy.
+- A source ending in `/.` copies only its contents.
 
 ```bash
-sshq cp -r ./dist web-1:/srv/app/dist
-sshq cp -r web-1:/var/log/myapp ./logs/web-1
-sshq cp -r web-1:/srv/app/uploads backup-1:/srv/backups/uploads
+sshq cp -r ./dist web-1:/srv/app/                    # creates /srv/app/dist/
+sshq cp -r web-1:/var/log/myapp ./logs/              # creates ./logs/myapp/
+sshq cp -r web-1:/srv/app/uploads backup-1:/srv/backups/   # creates /srv/backups/uploads/
+sshq cp -r ./dist/. web-1:/srv/app/current           # copies what is inside ./dist
 ```
+
+Prefer a destination that ends with `/`. It always means "put it inside", so running the same command again, for example after a timeout, gives the same tree. Without the slash, a command only does what you meant the first time: `sshq cp -r ./dist web-1:/srv/app/dist` creates `/srv/app/dist/` on the first run and `/srv/app/dist/dist/` on the second, because by then the destination exists.
+
+If the directory named before the trailing `/` does not exist on the remote, the copy fails with the same `--mkdirs` suggestion as a single file. Missing local directories are created.
+
+`-r` on a regular file copies it like a plain `cp`. A source ending in `..` is rejected before connecting, because the copy would land outside the destination you named.
 
 Without `-r`, copying a directory returns an error:
 
 ```bash
-sshq cp ./dist web-1:/srv/app/dist
+sshq cp ./dist web-1:/srv/app/
 ```
 
 > [!TIP]
-> Recursive transfers report a total file count in the final result.
+> Recursive transfers report a total file count in the final result. `remote` (uploads and relays) or `local` (downloads) is the directory the copy landed in.
 
 ## Server-to-Server Relay
 
@@ -110,7 +121,7 @@ sshq cp web-1:/data/export.tar.gz backup-1:/data/imports/
 
 `sshq` connects to both hosts, opens a reader on the source, opens a writer on the destination, and streams bytes through the local `sshq` process. No local temporary file is created.
 
-The local machine still needs network access and credentials for both hosts. If the destination ends with `/`, the source file name is appended:
+The local machine still needs network access and credentials for both hosts. If the destination ends with `/` or is an existing directory, the source file name is appended:
 
 ```text
 /data/imports/export.tar.gz
@@ -135,7 +146,7 @@ sftp unavailable, using raw stream
 transfer engine: raw
 ```
 
-For relay transfers, source and destination engines are selected independently. The result can show a mixed engine such as `sftp->raw`.
+For relay transfers, source and destination engines are selected independently. The result can show a mixed engine such as `sftp→raw`.
 
 > [!WARNING]
 > On Windows hosts that require stdin injection, raw stream fallback is unavailable. Enable SFTP on the Windows SSH server for file transfer.
@@ -175,7 +186,7 @@ sshq cp --timeout 10m ./backup.tar.gz web-1:/srv/backups/
 
 An expired deadline returns `error.code: "timeout"`, and the partial temporary file is removed from the destination.
 
-There is no protection against a wedged transfer. If the remote stops responding mid-copy, `cp` waits indefinitely, and `--timeout` will not rescue it: the deadline is checked between chunks, and a stuck read never reaches the next chunk. Wrap the call in an external timeout when a hang would block a pipeline:
+A wedged transfer is only partly covered. If the remote stops responding mid-copy, `--timeout` does not help: the deadline is checked between chunks, and a stuck read never reaches the next chunk. Through the daemon, the client gives up after 60 seconds without progress and returns `error.code: "result_indeterminate"`. The copy may still be running on the daemon side, so check the remote before retrying. On the direct path (`--no-daemon`, or no daemon running), `cp` waits indefinitely. Wrap the call in an external timeout when a hang would block a pipeline:
 
 ```bash
 timeout 30m sshq cp ./backup.tar.gz web-1:/srv/backups/
@@ -225,8 +236,7 @@ sshq web-1 "mkdir -p /srv/app/releases && tar -xzf /tmp/app.tar.gz -C /srv/app/r
 Collect logs:
 
 ```bash
-mkdir -p ./logs/web-1
-sshq cp -r web-1:/var/log/myapp ./logs/web-1
+sshq cp -r web-1:/var/log/myapp ./logs/web-1/
 ```
 
 Copy a backup to a backup host:
@@ -238,7 +248,7 @@ sshq cp web-1:/var/backups/app.sql.gz backup-1:/srv/backups/web-1/
 Migrate uploaded data between hosts:
 
 ```bash
-sshq cp -r web-1:/srv/app/uploads web-2:/srv/app/uploads
+sshq cp -r web-1:/srv/app/uploads web-2:/srv/app/
 ```
 
 Push a config bundle to a minimal router:

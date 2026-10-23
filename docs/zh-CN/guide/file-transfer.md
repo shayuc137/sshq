@@ -53,9 +53,9 @@ sshq cp ./dist/app.tar.gz web-1:/tmp/
 sshq cp web-1:/var/log/app.log ./logs/
 ```
 
-目标路径以 `/` 结尾时，`sshq` 会保留源文件名。目标路径包含文件名时，`sshq` 会写入这个路径。
+目标路径以 `/` 结尾，或者是一个已有目录时，`sshq` 会写到这个目录里，并保留源文件名。其他情况下，目标路径就是要写入的文件。
 
-传输期间，进度会写到标准错误，最终结果会写到标准输出。在 `JSON` 模式下，最终结果包含方向、远端路径、大小、耗时、传输引擎和文件数量。
+传输期间，进度会写到标准错误，最终结果会写到标准输出。在 `JSON` 模式下，最终结果包含方向、大小、耗时、传输引擎、文件数量，以及 `remote` 和 `local` 两个路径。上传和中继看 `remote`，下载看 `local`，这两个字段就是文件实际落地的位置。
 
 `sshq` 会先写入临时路径，复制成功后再重命名。传输被取消或失败时，最终文件路径不会留下半写入内容。
 
@@ -83,22 +83,33 @@ sshq cp --mkdirs ./release.tar.gz web-1:/srv/app/releases/v2.1.0/release.tar.gz
 
 ## 复制目录
 
-目录传输使用 `-r` 或 `--recursive`：
+目录传输使用 `-r` 或 `--recursive`。目标路径的处理规则和 `cp -r`、`scp -r` 一致：
+
+- 目标以 `/` 结尾，或者是一个已有目录：在它里面创建一个与源目录同名的目录
+- 目标不存在：创建这个目录，作为源目录的副本
+- 源路径以 `/.` 结尾：只复制目录里的内容
 
 ```bash
-sshq cp -r ./dist web-1:/srv/app/dist
-sshq cp -r web-1:/var/log/myapp ./logs/web-1
-sshq cp -r web-1:/srv/app/uploads backup-1:/srv/backups/uploads
+sshq cp -r ./dist web-1:/srv/app/                    # 创建 /srv/app/dist/
+sshq cp -r web-1:/var/log/myapp ./logs/              # 创建 ./logs/myapp/
+sshq cp -r web-1:/srv/app/uploads backup-1:/srv/backups/   # 创建 /srv/backups/uploads/
+sshq cp -r ./dist/. web-1:/srv/app/current           # 复制 ./dist 里面的内容
 ```
+
+推荐让目标路径以 `/` 结尾。这种写法的意思始终是"放进去"，同一条命令重跑（比如超时之后重试）得到的目录树完全一样。不带斜杠的写法只有第一次能得到预期结果：`sshq cp -r ./dist web-1:/srv/app/dist` 第一次会创建 `/srv/app/dist/`，第二次因为目标已经存在，会变成 `/srv/app/dist/dist/`。
+
+如果 `/` 前面那个目录在远端还不存在，复制会失败，并和单文件一样给出加 `--mkdirs` 的建议命令。本地缺少的目录会自动创建。
+
+对普通文件使用 `-r`，效果和不带 `-r` 一样。源路径以 `..` 结尾会在连接前被拒绝，因为那样复制出来的东西会落在你指定的目标之外。
 
 复制目录时省略 `-r` 会返回错误：
 
 ```bash
-sshq cp ./dist web-1:/srv/app/dist
+sshq cp ./dist web-1:/srv/app/
 ```
 
 > [!TIP]
-> 递归传输会在最终结果里报告总文件数。
+> 递归传输会在最终结果里报告总文件数。`remote`（上传和中继）或 `local`（下载）是这次复制落地的目录。
 
 ## 服务器之间中继
 
@@ -110,7 +121,7 @@ sshq cp web-1:/data/export.tar.gz backup-1:/data/imports/
 
 `sshq` 会连接两台主机，在源主机打开读取器，在目标主机打开写入器，并让字节流经过本地 `sshq` 进程。本地不会创建临时文件。
 
-本机仍然需要能访问两台主机，并拥有两边凭据。目标路径以 `/` 结尾时，会追加源文件名：
+本机仍然需要能访问两台主机，并拥有两边凭据。目标路径以 `/` 结尾或者是已有目录时，会追加源文件名：
 
 ```text
 /data/imports/export.tar.gz
@@ -135,7 +146,7 @@ sftp unavailable, using raw stream
 transfer engine: raw
 ```
 
-中继传输中，源端和目标端会分别选择引擎。结果里可能出现 `sftp->raw` 这类混合引擎。
+中继传输中，源端和目标端会分别选择引擎。结果里可能出现 `sftp→raw` 这类混合引擎。
 
 > [!WARNING]
 > 对需要 `stdin` 注入的 `Windows` 主机，`raw` 回退不可用。文件传输需要在 `Windows` 的 `OpenSSH` 服务端启用 `SFTP`。
@@ -175,7 +186,7 @@ sshq cp --timeout 10m ./backup.tar.gz web-1:/srv/backups/
 
 超时返回 `error.code: "timeout"`，目标端的部分临时文件会被清理。
 
-传输卡死没有任何保护。远端在传输途中停止响应时，`cp` 会无限等待，`--timeout` 也救不了：截止时间在数据块之间检查，而卡住的读取永远到不了下一个数据块。挂起会阻塞流水线时，在外层套超时：
+传输卡死只有部分保护。远端在传输途中停止响应时，`--timeout` 帮不上忙：截止时间在数据块之间检查，而卡住的读取永远到不了下一个数据块。走 daemon 时，客户端连续 60 秒收不到任何进展就会放弃，返回 `error.code: "result_indeterminate"`。这时 daemon 那边的传输可能还在跑，重试前先检查远端的状态。走直连（`--no-daemon`，或者 daemon 没有运行）时，`cp` 会一直等下去。挂起会阻塞流水线时，在外层套一层超时：
 
 ```bash
 timeout 30m sshq cp ./backup.tar.gz web-1:/srv/backups/
@@ -225,8 +236,7 @@ sshq web-1 "mkdir -p /srv/app/releases && tar -xzf /tmp/app.tar.gz -C /srv/app/r
 收集日志：
 
 ```bash
-mkdir -p ./logs/web-1
-sshq cp -r web-1:/var/log/myapp ./logs/web-1
+sshq cp -r web-1:/var/log/myapp ./logs/web-1/
 ```
 
 把备份复制到备份主机：
@@ -238,7 +248,7 @@ sshq cp web-1:/var/backups/app.sql.gz backup-1:/srv/backups/web-1/
 在主机之间迁移上传数据：
 
 ```bash
-sshq cp -r web-1:/srv/app/uploads web-2:/srv/app/uploads
+sshq cp -r web-1:/srv/app/uploads web-2:/srv/app/
 ```
 
 把配置包推送到精简路由器：
