@@ -1,6 +1,6 @@
 # Execution & File Transfer
 
-Documentation version: `sshq v0.4.1`.
+Documentation version: `sshq v0.5.0`.
 
 Commands for running remote commands and transferring files.
 

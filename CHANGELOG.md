@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.0 (2026-10-23)
 
 ### BREAKING: `cp -r` destination follows cp/scp
 
@@ -23,6 +23,10 @@ Upload, download and relay all changed. Downloads were the riskier direction: `s
 - A trailing `/` on the source no longer garbles relay paths (`/a/` to `/b` used to write `/bx`) or raw-engine downloads.
 - Relay accepts a Windows host as the source. Source files used to be listed with `find`, which Windows does not have; each engine now lists its own side.
 - The JSON result has a new `local` field. For downloads it is where the files actually landed, and pretty output shows it as well. For uploads it is the local source.
+
+### SSH authentication
+
+- Key files are tried again when an SSH agent is running. x/crypto/ssh only uses the first public-key auth method it is given, so the agent shadowed `IdentityFile` and the default keys, and a host that accepts only a file key failed to authenticate. The agent, explicit identities and default keys now share one public-key method, password stays the last fallback, and the agent socket is released after each connection attempt.
 
 ### Profile cache
 

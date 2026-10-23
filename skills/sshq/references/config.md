@@ -1,6 +1,6 @@
 # Configuration Management
 
-Documentation version: `sshq v0.4.1`.
+Documentation version: `sshq v0.5.0`.
 
 Commands for managing SSH host configuration and sshq metadata.
 

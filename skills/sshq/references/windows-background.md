@@ -1,6 +1,6 @@
 # Windows Background Task Recipes
 
-Documentation version: `sshq v0.4.1`.
+Documentation version: `sshq v0.5.0`.
 
 Durable Windows background work using Task Scheduler.
 

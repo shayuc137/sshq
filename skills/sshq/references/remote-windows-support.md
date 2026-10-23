@@ -1,6 +1,6 @@
 # Remote Windows Support Recipe
 
-Documentation version: `sshq v0.4.1`.
+Documentation version: `sshq v0.5.0`.
 
 A complete temporary-support flow from WireGuard reachability through cleanup.
 
