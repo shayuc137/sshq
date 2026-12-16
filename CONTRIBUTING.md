@@ -33,7 +33,10 @@ internal/
   tunnel/        — SSH tunnel management
 skills/sshq/     — Claude Code skill package
 docs/            — guides (en + zh-CN)
+docs/dev/        — contracts and design notes for contributors
 ```
+
+[AGENTS.md](AGENTS.md) lists which `docs/dev/` document to read before changing each package.
 
 ## Development Workflow
 

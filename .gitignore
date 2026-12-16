@@ -1,5 +1,4 @@
 # Internal tools and agent configs
-.trellis/
 .claude/
 .codex/
 .cursor/
@@ -8,10 +7,15 @@
 # Reference projects
 reference/
 
-# Sensitive project context
+# Personal agent instructions
 CLAUDE.md
-CONTEXT.md
-AGENTS.md
+CLAUDE.local.md
+
+# Working papers: ideas, specs and task lists for work in progress
+/SPEC*.md
+/spec/
+/tasks/
+/docs/ideas/
 
 # Go
 /sshq
