@@ -107,6 +107,15 @@ All 14 actions routed in `daemonContext.route` (`internal/cli/daemon.go`):
 
 CLI receive loops stop upon receiving any terminal frame.
 
+### Output Frame Chunking & Stream Integrity
+
+`sendExecResultFrames` (`internal/cli/daemon.go`) and `handleClusterExec` (`internal/cli/daemon_cluster.go`) split `stdout` and `stderr` with `execOutputChunks` (`chunkSize = 1 << 20`, 1 MiB) before sending `stdout`/`stderr` or `cluster` frames:
+
+- **Headroom for JSON expansion**: JSON escaping can expand each byte up to 6 bytes (`\u00xx` for control characters). A single `10 MiB` output string can exceed `ipc.MaxMessageSize` (`10 MiB` encoded frame) and fail `ipc.Recv`; `1 MiB` raw chunks stay well under `MaxMessageSize` even under worst-case escaping plus frame/cluster metadata.
+- **UTF-8 rune boundaries**: `execOutputChunks` ranges over the Go `string` so cuts happen only on UTF-8 rune boundaries and multi-byte characters (e.g., CJK) are never split across frames (guarded by `TestExecDaemonLargeOutput`). Clients already concatenate multiple `stdout`/`stderr` frames.
+- **Stop on write failure**: If `ipc.Send` fails mid-stream in `sendExecResultFrames` or `sendClusterFrame`, transmission stops immediately (`sendClusterFrame` also closes `conn`) so a later `exit` or `result` frame never certifies a partial stream (guarded by `TestExecDaemonWriteFailure`).
+- **Cluster trailing-newline parity**: `handleClusterExec` sends raw normalized output chunks without pre-trimming; `recvClusterFrames` trims at most one trailing newline after reassembly, matching direct `cluster exec` (guarded by `TestExecDaemonLargeOutput/cluster`).
+
 ## Daemon Architecture
 
 Runtime state lives in `daemonContext` (`internal/cli/daemon.go`), which holds the SSH config snapshot, `credential.Store`, `appconfig.Config`, `policy.Checker`, `policy.GrantManager`, `audit.Logger`, `*pool.Pool`, `*remote.Cache`, and `*tunnel.Registry`.
@@ -171,7 +180,7 @@ func daemonDispatch(envelope ipc.Envelope, recvFn daemonRecvFunc, fallback daemo
 (`probe --refresh-profile` manages its own IPC request, logging via `w.Info` and returning `nil` on connect/send error; `policy` and `daemon` subcommands connect directly.)
 
 Invariants:
-- Fallback to direct execution is allowed **only** when `ipc.Connect()` or `ipc.Send()` fails (before the daemon receives the request). Once inside `recvFn`, a lost IPC connection must return `result_indeterminate` — never re-execute directly.
+- Fallback to direct execution is allowed **only** when `ipc.Connect()` or `ipc.Send()` fails (before the daemon receives the request). Once inside `recvFn`, a lost IPC connection must return `result_indeterminate` — never re-execute directly, and on `exec`/`script`/`cluster-exec` never advise blind retry (guarded by `TestRecvExecFramesConnectionLostAfterCommandSentIsIndeterminate` and `TestExecClusterIPCDisconnect`).
 - When `daemonDispatch` triggers `fallback`, callers emit a notice via `w.Info(...)`. When the daemon is not running (`!ipc.IsRunning()`), CLI commands go directly without printing a fallback warning.
 - `--no-daemon` bypasses daemon dispatch for the remote operation itself (note that direct-path policy checks still query `policy-list` over IPC when `ipc.IsRunning()` to honor active temporary grants); always keep the direct path working.
 - Because commands fall back silently when no daemon is running, any test verifying daemon behavior must collect proof of daemon presence (see [testing.md](testing.md#2-verify-daemon-presence-in-manual-and-integration-tests-2026-07-11)).

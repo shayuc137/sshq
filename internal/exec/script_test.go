@@ -215,3 +215,13 @@ func (f *fakePowerShellScriptOps) Remove(_ context.Context, remotePath string) e
 	f.removes = append(f.removes, remotePath)
 	return f.removeErr
 }
+
+func TestPowerShellCleanupPreservesRunError(t *testing.T) {
+	ops := &fakePowerShellScriptOps{runErr: errors.New("result lost"), removeErr: errors.New("cleanup failed")}
+	r, err := RunScriptBuffered(t.Context(), nil, make([]byte, powerShellInlineLimit+1), "powershell",
+		WithRemoteProfile(&remote.Profile{OS: remote.Windows, TempDir: "C:/Temp"}),
+		withPowerShellScriptOps(ops))
+	if r != nil || !errors.Is(err, ops.runErr) || len(ops.removes) != 1 || ops.removes[0] != ops.uploads[0].remotePath {
+		t.Fatalf("result=%v error=%v removed=%v", r, err, ops.removes)
+	}
+}

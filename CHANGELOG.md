@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Lost or oversized results are no longer reported as exit code 1
+
+`sshq exec`, `--script-file` and `cluster exec` now report a remote exit code only when the remote sent one and the output is complete. Otherwise they return `error.code: "result_indeterminate"` (process exit `2`), or `exit_code: null` with an `error` for that host in `cluster exec`.
+
+- **Connection lost mid-command, or no exit status**: used to be exit code `1` with partial output. The error now gives only the number of bytes received. Commands that take the connection down with them, such as `reboot`, may hit this.
+- **Output over 10 MiB per stream**: used to be silently cut, reported as exit code `1`, or stuck until the timeout. The command now runs to completion within `--timeout`, and the error gives its real exit code. Redirect large output to a remote file and fetch it with `sshq cp`. If the timeout hits after the limit, the error says so instead of only suggesting a longer timeout.
+- **Commands the server refuses to start**: used to be exit code `1`. The error now says the command did not start.
+- **Large or escape-heavy output through the daemon**: output within the limit no longer fails with `daemon connection lost`.
+- **Scripts that exit before they are fully sent**: now keep their real exit code.
+- **Lost daemon replies**: the suggested action is now to check remote state. It used to say `retry or use --no-daemon`, which could run the command twice.
+
+**After upgrading, restart a running daemon** (`sshq daemon stop`, then `sshq daemon start`). An old daemon keeps the old behaviour.
+
+SSH devices that never send an exit status, such as some network equipment, now get `result_indeterminate` for every command. Please open an issue if you need them supported.
+
 ## v0.5.0 (2026-10-23)
 
 ### BREAKING: `cp -r` destination follows cp/scp

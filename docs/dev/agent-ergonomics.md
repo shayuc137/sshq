@@ -34,7 +34,7 @@ A command suggested in `error.action` must succeed under the same environment, n
 ### R3: Envelope Shape Separates Tool Failure from Remote Exit Status
 
 In the `sshq/3` envelope ([cli-conventions.md](cli-conventions.md#json-envelope-contract-sshq3)):
-- `{"protocol": "sshq/3", "data": ..., "exit_code": N}` is intended to indicate that `sshq` completed the remote invocation and received `exit_code` (non-zero is a legitimate outcome for commands like `grep` or `test -f`; see [cli-conventions.md](cli-conventions.md#json-envelope-contract-sshq3) for the current buffered-exec caveat).
+- `{"protocol": "sshq/3", "data": ..., "exit_code": N}` means `sshq` completed the remote invocation, received `exit_code`, and captured complete output (non-zero is a legitimate outcome for commands like `grep` or `test -f`). Lost exit status, disconnects, or buffered output exceeding `10 MiB` per stream return an `error` envelope (`result_indeterminate`, exit `2`) instead (see [cli-conventions.md](cli-conventions.md#json-envelope-contract-sshq3)).
 - `{"protocol": "sshq/3", "error": {"code": ..., "hint": ..., "action": ...}}` means `sshq` itself failed to complete the operation (process exit `2`).
 
 **Why**: Conflating "tool/transport failed" with "remote command returned non-zero" sends agents down the wrong debugging path.

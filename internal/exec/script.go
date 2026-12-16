@@ -15,7 +15,6 @@ import (
 	"github.com/shayuc137/sshq/internal/remote"
 	"github.com/shayuc137/sshq/internal/sshclient"
 	"github.com/shayuc137/sshq/internal/transfer"
-	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -137,49 +136,10 @@ func RunScript(ctx context.Context, client *sshclient.Client, script []byte, she
 		return -1, err
 	}
 
-	session, err := client.NewSession()
-	if err != nil {
-		return -1, fmt.Errorf("create session: %w", err)
-	}
-	defer session.Close()
-
 	if normalizeShell(shell) == "powershell" {
-		session.Stdout = stdout
-		session.Stderr = stderr
-		return runStartedSession(ctx, session, cmd)
+		return Run(ctx, client, cmd, stdout, stderr)
 	}
-
-	stdin, err := session.StdinPipe()
-	if err != nil {
-		return -1, fmt.Errorf("stdin pipe: %w", err)
-	}
-
-	session.Stdout = stdout
-	session.Stderr = stderr
-
-	if err := session.Start(cmd); err != nil {
-		return -1, fmt.Errorf("start interpreter %q: %w", cmd, err)
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		_, writeErr := stdin.Write(script)
-		stdin.Close()
-		if writeErr != nil {
-			done <- writeErr
-			return
-		}
-		done <- session.Wait()
-	}()
-
-	select {
-	case <-ctx.Done():
-		session.Signal(ssh.SIGKILL)
-		session.Close()
-		return -1, fmt.Errorf("script execution cancelled: %w", ctx.Err())
-	case err := <-done:
-		return exitCode(err), nil
-	}
+	return runSession(ctx, client, cmd, script, stdout, stderr)
 }
 
 func RunScriptBuffered(ctx context.Context, client *sshclient.Client, script []byte, shell string, options ...ScriptOption) (*Result, error) {
@@ -194,53 +154,8 @@ func RunScriptBuffered(ctx context.Context, client *sshclient.Client, script []b
 		return runPowerShellScriptBuffered(ctx, script, opts)
 	}
 
-	cmd, err := InterpreterCmd(shell, script)
-	if err != nil {
-		return nil, err
-	}
-
-	session, err := client.NewSession()
-	if err != nil {
-		return nil, fmt.Errorf("create session: %w", err)
-	}
-	defer session.Close()
-
-	stdin, err := session.StdinPipe()
-	if err != nil {
-		return nil, fmt.Errorf("stdin pipe: %w", err)
-	}
-
-	var stdoutBuf, stderrBuf bytes.Buffer
-	session.Stdout = &limitedWriter{w: &stdoutBuf, remaining: MaxBufferedBytes}
-	session.Stderr = &limitedWriter{w: &stderrBuf, remaining: MaxBufferedBytes}
-
-	if err := session.Start(cmd); err != nil {
-		return nil, fmt.Errorf("start interpreter %q: %w", cmd, err)
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		_, writeErr := stdin.Write(script)
-		stdin.Close()
-		if writeErr != nil {
-			done <- writeErr
-			return
-		}
-		done <- session.Wait()
-	}()
-
-	select {
-	case <-ctx.Done():
-		session.Signal(ssh.SIGKILL)
-		session.Close()
-		return nil, fmt.Errorf("script execution cancelled: %w", ctx.Err())
-	case err := <-done:
-		return &Result{
-			ExitCode: exitCode(err),
-			Stdout:   stdoutBuf.String(),
-			Stderr:   stderrBuf.String(),
-		}, nil
-	}
+	var out bufferedOutput
+	return out.result(RunScript(ctx, client, script, shell, &out.stdout, &out.stderr))
 }
 
 func runPowerShellScriptBuffered(ctx context.Context, script []byte, opts scriptOptions) (*Result, error) {
@@ -336,20 +251,4 @@ func powerShellQuote(value string) string {
 
 func powerShellFileArg(value string) string {
 	return `"` + value + `"`
-}
-
-func runStartedSession(ctx context.Context, session *ssh.Session, command string) (int, error) {
-	if err := session.Start(command); err != nil {
-		return -1, fmt.Errorf("start interpreter %q: %w", command, err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- session.Wait() }()
-	select {
-	case <-ctx.Done():
-		session.Signal(ssh.SIGKILL)
-		session.Close()
-		return -1, fmt.Errorf("script execution cancelled: %w", ctx.Err())
-	case err := <-done:
-		return exitCode(err), nil
-	}
 }

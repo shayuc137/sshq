@@ -262,12 +262,9 @@ func TestRecvExecFramesConnectionLostAfterCommandSentIsIndeterminate(t *testing.
 	err := recvExecFrames(w, clientConn, "rn")
 	_ = clientConn.Close()
 
-	var cmdErr *output.CmdError
-	if !errors.As(err, &cmdErr) {
-		t.Fatalf("error = %v, want CmdError", err)
-	}
-	if cmdErr.Code != output.CodeResultIndeterminate {
-		t.Fatalf("error.code = %q, want %q", cmdErr.Code, output.CodeResultIndeterminate)
+	ce := requireLostResult(t, err)
+	if !strings.Contains(ce.Hint, "local daemon connection lost") || !strings.Contains(ce.Hint, "stdout: 8 bytes") || strings.Contains(ce.Hint, "started") {
+		t.Fatalf("unexpected disconnect hint %q", ce.Hint)
 	}
 }
 

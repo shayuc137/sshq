@@ -174,7 +174,7 @@ sshq exec badhost "uname"
 # }
 ```
 
-两种形状的区分对 agent 是安全信息：出现 `error` 说明命令没有到达远端，按 `action` 修好就能重试（唯一例外是 `error.code` 为 `result_indeterminate`——命令可能已经跑了，重试前先确认远端状态）；出现 `data` 加非零 `exit_code` 说明命令已经在远端执行过，重试前先想想它有没有副作用。
+两种形状的区分对 agent 是安全信息：出现 `error` 说明命令没有到达远端，按 `action` 修好就能重试（有两个例外：`error.code` 为 `result_indeterminate` 表示命令可能已经跑了，而 `timeout` 表示本地超时到期、远端命令可能仍在运行——这两种情况重试前都必须先确认远端状态）；出现 `data` 加非零 `exit_code` 说明命令已经在远端执行过，重试前先想想它有没有副作用。
 
 进程退出码讲的是同一个故事：`0` = 干成且结果正常；`1` = 干成但结果是坏消息（远端命令失败、probe 不通、doctor 查出问题）；`2` = sshq 自己失败，信封里必有 `error`。shell 脚本看 `$?` 和 agent 看信封，结论永远一致。
 

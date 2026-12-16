@@ -84,7 +84,7 @@ Invariants:
 - `cluster exec` is an aggregate result: top-level `exit_code` is forbidden. Each host entry in `data.results[]` uses `*int` (`json:"exit_code"`, **no `omitempty`**) so hosts that never returned an exit code serialize `nil` explicitly as `null` rather than omitting the field, while a real `0` stays `0` (guarded by `TestClusterHostFailureExitCodeSerializesNull` and `TestContractGoldenOutputs/cluster-exec`).
 - Error envelopes contain only `protocol` and `error` (never `data` or top-level `exit_code`). `error.code`, `error.hint`, and `error.action` are required; `error.details` is optional.
 - Public commands, flags, exit codes, and JSON fields/types are versioned public APIs. Prefer additive, backward-compatible changes; renaming or removing fields, flags, or changing field types is a breaking change requiring a protocol/SemVer bump, migration notes, and a `CHANGELOG.md` entry.
-- Top-level `exit_code` is intended to carry the received remote exit status; lost exit status or truncated output must surface as an error envelope rather than pretending to be a normal remote exit (see [remote-execution.md](remote-execution.md#command--script-execution-internalexec) for a current buffered-exec caveat).
+- Top-level `exit_code` appears only when `sshq` received a remote exit status and complete output; lost exit status, mid-run disconnects, or buffered output exceeding `exec.MaxBufferedBytes` (`10 MiB` per stream) surface as a `result_indeterminate` error envelope (exit `2`) with no `data` or partial output (guarded by `TestExecLostResult`, `TestExecOutputLimit`, `TestExecDaemonLostResult`, and `TestExecClusterLostResult`; see [remote-execution.md](remote-execution.md#command--script-execution-internalexec)).
 
 ## Process Exit Status
 
@@ -123,12 +123,12 @@ CLI boundaries select the classifier that matches the operation phase (`internal
 | Classifier | Phase | Fallback semantics |
 |---|---|---|
 | `connErrorToOutput(err, alias)` | Connect (dial, handshake, auth, host key) | Unwrapped `DeadlineExceeded` → `timeout`; `net.Error` → `network_error`; otherwise `internal_error` |
-| `runErrorToOutput(err)` | Post-connect execution (`exec`, `--script-file`) | `DeadlineExceeded` → `timeout`; **everything else → `result_indeterminate`** because the remote command may already have been delivered |
+| `runErrorToOutput(err)` | Post-connect execution (`exec`, `--script-file`, post-send IPC disconnect) | `DeadlineExceeded` → `timeout`; `*exec.OutputLimitError` → `result_indeterminate` (advises verifying remote state first and redirecting large output to a remote file + `sshq cp`); **everything else → `result_indeterminate`** because the remote command may already have been delivered |
 | `cpErrorToOutput(ctx, err, parsed, recursive)` | Transfer (`cp`, relay) | Checks `transfer.ErrParentSource` → `invalid_usage`, `*transfer.DestinationNotDirError` → `transfer_failed`, `DeadlineExceeded` → `timeout`, other `ctx.Err()` → `transfer_failed`, `*transfer.RemoteParentMissingError` → `transfer_failed` with `--mkdirs` action, fallback → `transfer_failed` |
 
 For why `cpErrorToOutput` uses `transfer_failed`/`timeout` on the direct path while daemon transfer stalls return `result_indeterminate`, see [file-transfer.md](file-transfer.md#timeout-and-hang-protection).
 
-Always route post-connect execution errors through `runErrorToOutput` (direct and daemon) rather than falling back to `internal_error`, because the remote command may already have been delivered (classifier behavior guarded by `TestRunErrorToOutput/connection_lost_mid-run`; verify every handler uses it).
+Always route post-connect execution errors — including post-send `exec` and `cluster exec` IPC disconnects — through `runErrorToOutput` (direct and daemon) rather than falling back to `internal_error` or advising blind retry, because the remote command may already have been delivered (guarded by `TestRunErrorToOutput/connection_lost_mid-run`, `TestRecvExecFramesConnectionLostAfterCommandSentIsIndeterminate`, and `TestExecClusterIPCDisconnect`).
 
 ### Error Code Registry (`output.AllCodes()`)
 
@@ -146,7 +146,7 @@ Always route post-connect execution errors through `runErrorToOutput` (direct an
 | `host_key_mismatch` | Remote host key differs from `known_hosts` | Verify out-of-band, then `sshq trust <alias> --replace` |
 | `policy_blocked` | Blocked by capability policy | Run `sshq policy check`; human grants if appropriate |
 | `credential_error` | Credential store locked, missing entry, or corrupt | Run `sshq credential set` or provide passphrase |
-| `result_indeterminate` | Operation may have executed, but the outcome was lost | **Do not retry blindly**; verify remote state first (`action` must not advise blind retry) |
+| `result_indeterminate` | Operation may have executed, but the outcome was lost (disconnect, missing exit status, or `exec` output over the `10 MiB` per-stream cap) | **Do not retry blindly**; verify remote state first (`action` must not advise blind retry) |
 | `transfer_failed` | File transfer did not complete as requested | Fix issue from `hint` and retry |
 | `daemon_error` | Invalid daemon response or IPC protocol error | Check `sshq daemon status` or pass `--no-daemon` |
 | `audit_write_failed` | Fail-closed audit log could not be initialized or written | Fix `[audit]` path or permissions |
@@ -154,7 +154,7 @@ Always route post-connect execution errors through `runErrorToOutput` (direct an
 
 Boundary rule:
 - Any **expected** failure returning `internal_error` is a missing-classification bug (locked by `TestContractFailureMatrix` in `internal/cli/contract_test.go`; add a row when introducing a new expected failure path).
-- `timeout` vs `result_indeterminate` splits by what the caller should do next: local deadline hit → `timeout` (adjust budget / check state); connection lost before reply → `result_indeterminate` (never blindly retry).
+- `timeout` vs `result_indeterminate` splits by what the caller should do next: local deadline hit → `timeout` (adjust budget / check state); connection lost, missing exit status, or oversized buffered output → `result_indeterminate` (never blindly retry). Oversized output intentionally reuses `result_indeterminate` rather than introducing a new error code so agents treating other `error` envelopes as "never reached remote, safe to retry" do not re-execute a completed command.
 
 ## Persistent Flags Across Direct and Daemon Paths
 

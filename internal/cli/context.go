@@ -11,6 +11,7 @@ import (
 	"github.com/shayuc137/sshq/internal/audit"
 	"github.com/shayuc137/sshq/internal/config"
 	"github.com/shayuc137/sshq/internal/credential"
+	"github.com/shayuc137/sshq/internal/exec"
 	"github.com/shayuc137/sshq/internal/hostkey"
 	"github.com/shayuc137/sshq/internal/output"
 	"github.com/shayuc137/sshq/internal/policy"
@@ -237,10 +238,17 @@ func resolveProxyChainGuardedWithCredentials(store *config.Store, proxyJump stri
 // to stop callers from blindly retrying side-effectful commands.
 func runErrorToOutput(err error) *output.CmdError {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return output.Errorf(
-			err.Error()+"; the remote command may still be running",
-			"increase --timeout or run the command in background",
-		).WithCode(output.CodeTimeout)
+		action := "increase --timeout or run the command in background"
+		if errors.Is(err, exec.ErrOutputOverflow) {
+			action = "check whether the command is still running. To get its output, redirect it to a remote file and fetch it with sshq cp"
+		}
+		return output.Errorf(err.Error()+"; the remote command may still be running", action).WithCode(output.CodeTimeout)
+	}
+	var limit *exec.OutputLimitError
+	if errors.As(err, &limit) {
+		return output.Errorf(err.Error(),
+			"verify remote state first: rerunning executes the command again. For large output, redirect it to a remote file and fetch it with sshq cp",
+		).WithCode(output.CodeResultIndeterminate)
 	}
 	return output.Errorf(err.Error(), "verify remote state before retrying").
 		WithCode(output.CodeResultIndeterminate)

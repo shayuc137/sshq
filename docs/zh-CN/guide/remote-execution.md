@@ -129,6 +129,35 @@ sshq web-1 "pgrep -af maintenance.sh"
 
 `cp` 是唯一不继承这个默认值的命令，见[文件传输指南](file-transfer.md#传输超时)。
 
+## 输出上限
+
+`sshq` 对每个输出流最多缓冲 **10 MiB**（标准输出和标准错误各自独立计算，上限各为 10 MiB）。
+
+任一流超过 10 MiB 时，`sshq` 会继续把剩余输出读完，让远端命令自己跑完（仍受 `--timeout` 约束），然后返回 `error.code: "result_indeterminate"`（进程退出码 `2`）。错误提示会说明远端命令已结束、给出远端退出码，并说明输出超出每流 10 MiB 上限而未返回。不要盲目重跑有副作用的命令——重跑会把命令再执行一遍。
+
+需要取大输出时，先把输出重定向到远端文件，再用 `sshq cp` 下载：
+
+```bash
+sshq exec web-1 "journalctl -u app --since '24 hours ago' > /tmp/app.log"
+sshq cp web-1:/tmp/app.log ./app.log
+```
+
+直连、守护进程、`--script-file` 和 `cluster exec` 遵循同一套 10 MiB 上限（在 `cluster exec` 中，超限的主机返回 `exit_code: null` 和 `error`，不影响其他主机）。
+
+## 断线与结果丢失
+
+`sshq` 只有在收到远端退出状态并且输出完整时，才会返回正常结果（`data` 加 `exit_code`）。
+
+如果命令执行中途 `SSH` 断开、远端关闭会话却没给退出状态，或者命令发出后与本地守护进程的连接断开，`sshq` 会返回 `error.code: "result_indeterminate"`（进程退出码 `2`）。断线前已收到的那部分输出不会返回，错误里只报告断开前收到的标准输出和标准错误字节数。
+
+像 `reboot`、`shutdown` 这类会把 `SSH` 连接一起带断的命令，也可能返回 `result_indeterminate`，取决于远端在断线前有没有发出退出状态：
+
+```bash
+sshq exec web-1 "reboot"
+```
+
+遇到断线或 `reboot` 这类命令后，先核实远端主机状态再决定下一步（例如运行 `sshq probe web-1` 或 `sshq exec web-1 "uptime"`）。
+
 ## Windows 编码
 
 `Windows` 主机可能使用 `GBK` 这类本地代码页输出文本。`sshq` 会在主机档案探测阶段通过 `chcp` 检查 `Windows` 代码页。
@@ -143,7 +172,7 @@ sshq exec --shell powershell win-1 "Get-ChildItem C:\"
 
 ## 直连与守护进程
 
-守护进程已经运行时，`sshq` 可以把执行请求发给守护进程，并复用连接池里的 `SSH` 连接。守护进程不可用或调度失败时，`sshq` 会回退到直连。
+守护进程已经运行时，`sshq` 可以把执行请求发给守护进程，并复用连接池里的 `SSH` 连接。守护进程不可用或请求未能发出时，`sshq` 会回退到直连；如果命令发出后与守护进程的连接断开，`sshq` 会返回 `result_indeterminate`，不会直接再跑一遍。
 
 手动启动和查看守护进程：
 

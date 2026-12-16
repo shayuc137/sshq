@@ -654,12 +654,37 @@ func (dc *daemonContext) handleExec(conn net.Conn, raw json.RawMessage) {
 	sendExecResultFrames(conn, result)
 }
 
-func sendExecResultFrames(conn net.Conn, result *exec.Result) {
-	if result.Stdout != "" {
-		ipc.Send(conn, ipc.Frame{Type: "stdout", Data: result.Stdout})
+// JSON can expand each byte to six bytes. A 1 MiB chunk leaves room
+// under ipc.MaxMessageSize for the frame and cluster metadata. Ranging
+// over the string splits only at rune boundaries, even with invalid input.
+func execOutputChunks(data string) []string {
+	const chunkSize = 1 << 20
+	var chunks []string
+	start := 0
+	if len(data) > chunkSize {
+		for i := range data {
+			if i-start >= chunkSize {
+				chunks = append(chunks, data[start:i])
+				start = i
+			}
+		}
 	}
-	if result.Stderr != "" {
-		ipc.Send(conn, ipc.Frame{Type: "stderr", Data: result.Stderr})
+	if start < len(data) {
+		chunks = append(chunks, data[start:])
+	}
+	return chunks
+}
+
+func sendExecResultFrames(conn net.Conn, result *exec.Result) {
+	for _, chunk := range execOutputChunks(result.Stdout) {
+		if err := ipc.Send(conn, ipc.Frame{Type: "stdout", Data: chunk}); err != nil {
+			return
+		}
+	}
+	for _, chunk := range execOutputChunks(result.Stderr) {
+		if err := ipc.Send(conn, ipc.Frame{Type: "stderr", Data: chunk}); err != nil {
+			return
+		}
 	}
 	ipc.Send(conn, ipc.Frame{Type: "exit", Code: result.ExitCode})
 }

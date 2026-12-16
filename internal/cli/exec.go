@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -223,7 +224,7 @@ func recvExecFrames(w *output.Writer, conn net.Conn, alias string) error {
 	for {
 		msg, err := ipc.Recv(conn)
 		if err != nil {
-			return output.Errorf("daemon connection lost", "retry or use --no-daemon").WithCode(output.CodeResultIndeterminate)
+			return runErrorToOutput(fmt.Errorf("local daemon connection lost. The command may have run, but its outcome is unknown (stdout: %d bytes, stderr: %d bytes)", stdoutBuf.Len(), stderrBuf.Len()))
 		}
 
 		var frame ipc.Frame

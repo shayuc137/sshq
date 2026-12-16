@@ -1,16 +1,18 @@
 package exec
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"strings"
+	"sync/atomic"
 
 	"github.com/shayuc137/sshq/internal/sshclient"
 	"golang.org/x/crypto/ssh"
 )
 
-const MaxBufferedBytes = 10 * 1024 * 1024 // 10MB
+const MaxBufferedBytes = 10 * 1024 * 1024 // 10 MiB per stream
 
 type ExitError struct {
 	Code int
@@ -31,18 +33,49 @@ func (e *ExitError) ProcessExitCode() int {
 }
 
 func Run(ctx context.Context, client *sshclient.Client, command string, stdout, stderr io.Writer) (int, error) {
+	return runSession(ctx, client, command, nil, stdout, stderr)
+}
+
+var errExecRejected = errors.New("SSH server rejected the exec request. The command did not start")
+
+func runSession(ctx context.Context, client *sshclient.Client, command string, script []byte, stdout, stderr io.Writer) (int, error) {
 	session, err := client.NewSession()
 	if err != nil {
 		return -1, fmt.Errorf("create session: %w", err)
 	}
 	defer session.Close()
 
-	session.Stdout = stdout
-	session.Stderr = stderr
+	out, diag := &outputStream{dst: stdout}, &outputStream{dst: stderr}
+	session.Stdout, session.Stderr = out, diag
+
+	var stdin io.WriteCloser
+	if len(script) > 0 {
+		stdin, err = session.StdinPipe()
+		if err != nil {
+			return -1, fmt.Errorf("stdin pipe: %w", err)
+		}
+	}
 
 	done := make(chan error, 1)
 	go func() {
-		done <- session.Run(command)
+		if err := session.Start(command); err != nil {
+			// x/crypto/ssh exposes no typed refusal. Only this exact Start
+			// error means a negative reply; a transport error can lose the
+			// reply after the server has already accepted the request.
+			if err.Error() == "ssh: command "+command+" failed" {
+				done <- errExecRejected
+			} else {
+				done <- fmt.Errorf("SSH exec request: %w", err)
+			}
+			return
+		}
+		if stdin != nil {
+			// An early exit can close stdin mid-write. Only Wait tells us if
+			// the command exited, and it also joins both output copies.
+			_, _ = stdin.Write(script)
+			_ = stdin.Close()
+		}
+		done <- session.Wait()
 	}()
 
 	select {
@@ -51,8 +84,41 @@ func Run(ctx context.Context, client *sshclient.Client, command string, stdout, 
 		session.Close()
 		return -1, fmt.Errorf("execution cancelled: %w", ctx.Err())
 	case err := <-done:
-		return exitCode(err), nil
+		// Wait prioritizes non-zero status over copy errors.
+		if out.failed || diag.failed {
+			err = errors.New("remote output write failed")
+		}
+		if err == nil {
+			return 0, nil
+		}
+		if exitErr, ok := err.(*ssh.ExitError); ok {
+			return exitErr.ExitStatus(), nil
+		}
+		if err == errExecRejected {
+			return -1, err
+		}
+		if _, missing := err.(*ssh.ExitMissingError); missing {
+			return -1, fmt.Errorf("no exit status received. The SSH connection dropped or the remote closed the session early. "+
+				"The command may have run fully or partly, or may still be running. Outcome unknown (received stdout: %d bytes, stderr: %d bytes)", out.received, diag.received)
+		}
+		return -1, fmt.Errorf("the command may have run. Outcome unknown (%w). Received stdout: %d bytes, stderr: %d bytes", err, out.received, diag.received)
 	}
+}
+
+type outputStream struct {
+	dst      io.Writer
+	received int64
+	failed   bool
+}
+
+func (s *outputStream) Write(p []byte) (int, error) {
+	s.received += int64(len(p))
+	if s.dst == nil {
+		return len(p), nil
+	}
+	n, err := s.dst.Write(p)
+	s.failed = err != nil || n != len(p)
+	return n, err
 }
 
 type Result struct {
@@ -62,58 +128,53 @@ type Result struct {
 }
 
 func RunBuffered(ctx context.Context, client *sshclient.Client, command string) (*Result, error) {
-	session, err := client.NewSession()
-	if err != nil {
-		return nil, fmt.Errorf("create session: %w", err)
-	}
-	defer session.Close()
-
-	var stdoutBuf, stderrBuf bytes.Buffer
-	session.Stdout = &limitedWriter{w: &stdoutBuf, remaining: MaxBufferedBytes}
-	session.Stderr = &limitedWriter{w: &stderrBuf, remaining: MaxBufferedBytes}
-
-	done := make(chan error, 1)
-	go func() {
-		done <- session.Run(command)
-	}()
-
-	select {
-	case <-ctx.Done():
-		session.Signal(ssh.SIGKILL)
-		session.Close()
-		return nil, fmt.Errorf("execution cancelled: %w", ctx.Err())
-	case err := <-done:
-		return &Result{
-			ExitCode: exitCode(err),
-			Stdout:   stdoutBuf.String(),
-			Stderr:   stderrBuf.String(),
-		}, nil
-	}
+	var out bufferedOutput
+	return out.result(Run(ctx, client, command, &out.stdout, &out.stderr))
 }
 
-func exitCode(err error) int {
-	if err == nil {
-		return 0
+type OutputLimitError struct {
+	ExitCode int
+}
+
+func (e *OutputLimitError) Error() string {
+	return fmt.Sprintf("remote command finished with exit code %d; output exceeded the %d MiB per-stream limit and was not returned", e.ExitCode, MaxBufferedBytes>>20)
+}
+
+// ErrOutputOverflow marks a deadline that hit after a stream had already passed
+// the limit. A longer timeout alone cannot return that output.
+var ErrOutputOverflow = fmt.Errorf("output had already exceeded the %d MiB per-stream limit", MaxBufferedBytes>>20)
+
+type bufferedOutput struct {
+	stdout, stderr limitedWriter
+}
+
+func (o *bufferedOutput) result(code int, err error) (*Result, error) {
+	exceeded := o.stdout.exceeded.Load() || o.stderr.exceeded.Load()
+	if err != nil {
+		if exceeded && errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w; %w", err, ErrOutputOverflow)
+		}
+		return nil, err
 	}
-	if exitErr, ok := err.(*ssh.ExitError); ok {
-		return exitErr.ExitStatus()
+	if exceeded {
+		return nil, &OutputLimitError{ExitCode: code}
 	}
-	return 1
+	return &Result{ExitCode: code, Stdout: o.stdout.buf.String(), Stderr: o.stderr.buf.String()}, nil
 }
 
 type limitedWriter struct {
-	w         io.Writer
-	remaining int64
+	buf strings.Builder
+	// Atomic because a cancelled run returns while ssh may still be copying.
+	exceeded atomic.Bool
 }
 
-func (lw *limitedWriter) Write(p []byte) (int, error) {
-	if lw.remaining <= 0 {
-		return 0, fmt.Errorf("output exceeded %d bytes limit — use non-JSON mode for large output", MaxBufferedBytes)
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	// A short write stops ssh's copy loop and eventually blocks the
+	// remote process on its channel window. Keep draining until exit.
+	keep := min(len(p), MaxBufferedBytes-w.buf.Len())
+	if keep < len(p) {
+		w.exceeded.Store(true)
 	}
-	if int64(len(p)) > lw.remaining {
-		p = p[:lw.remaining]
-	}
-	n, err := lw.w.Write(p)
-	lw.remaining -= int64(n)
-	return n, err
+	w.buf.Write(p[:keep])
+	return len(p), nil
 }

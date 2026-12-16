@@ -119,7 +119,7 @@ sshq --json exec myhost "uname -a"
 
 ## 正确读取 exit_code
 
-`data` 信封表示 `sshq` 调用已完成。对单远端命令，顶层 `exit_code` 是精确的远端结果：`0` 表示成功，非零值表示远端命令失败。
+对 `exec` 来说，`data` 信封表示 `sshq` 收到了远端退出状态且输出完整（在每流 10 MiB 上限以内）。顶层 `exit_code` 是精确的远端结果：`0` 表示成功，非零值表示远端命令失败。
 
 一个远端命令以退出码 2 失败的示例：
 
@@ -150,6 +150,27 @@ printf '%s' "$json" | jq -e 'has("data") and .exit_code == 0'
 | `data`，且 exec `exit_code` 非零，或其他命令返回失败结果 | `1` | 操作完成，结果失败 |
 | `error` | `2` | `sshq` 未能完成操作，按 `error.code` 分支处理 |
 
+### 输出上限与结果丢失（`result_indeterminate`）
+
+`sshq` 对每个输出流最多缓冲 **10 MiB**（标准输出和标准错误分开计算）。只要结果无法完整交付，就返回 `error.code: "result_indeterminate"`（进程退出码 `2`，无 `data`）：
+
+- **单流输出超过 10 MiB**：`sshq` 会继续读完输出让远端命令自行结束（受 `--timeout` 约束），不返回超限内容，并把远端退出码写进 `error.hint`：
+
+```json
+{"protocol":"sshq/3","error":{"code":"result_indeterminate","hint":"remote command finished with exit code 0; output exceeded the 10 MiB per-stream limit and was not returned","action":"verify remote state first: rerunning executes the command again. For large output, redirect it to a remote file and fetch it with sshq cp"}}
+```
+
+不要为了拿输出而盲目重跑有副作用的命令。需要大输出时，先重定向到远端文件，再用 `sshq cp` 下载：
+
+```bash
+sshq exec web-1 "journalctl -u app --since '24 hours ago' > /tmp/app.log"
+sshq cp web-1:/tmp/app.log ./app.log
+```
+
+- **断线或未收到退出状态**：命令执行中途 `SSH` 断开、远端关闭会话却没给退出状态（`reboot`、`shutdown` 这类命令可能出现），或命令发出后与守护进程连接断开，都会返回 `result_indeterminate`。此时不返回已收到的部分输出，`error.hint` 只报告断开前收到的标准输出和标准错误字节数。
+
+同样的规则适用于 `--script-file`、守护进程模式和 `cluster exec`（在 `cluster exec` 中，出问题的主机条目是 `exit_code: null` 加 `error`，不影响其他主机）。
+
 ## 带建议动作的错误
 
 文本错误使用两行格式：
@@ -170,9 +191,9 @@ Error: host key unknown for myhost (10.0.0.1:22)
 - `run: sshq trust myhost`
 - `if expected, run: sshq trust myhost --replace`
 - `run 'sshq ls' to see available hosts`
-- `retry or use --no-daemon`
+- `verify remote state before retrying`
 
-`agent` 应按 `error.code` 编程化分支，把 `error.hint` 展示给用户，并把 `error.action` 作为下一条命令建议。有两个错误码要求重试前先核对远端状态：`result_indeterminate` 表示操作可能已经执行；`timeout` 表示本地 `--timeout` 预算耗尽，而远端命令可能仍在运行。这两种情况都禁止盲目重试。
+`agent` 应按 `error.code` 编程化分支，把 `error.hint` 展示给用户，并把 `error.action` 作为下一条命令建议。有两个错误码要求重试前先核对远端状态：`result_indeterminate` 表示操作可能已经执行（例如中途断线、`reboot`、命令发出后与守护进程断开，或命令已结束但输出超出每流 10 MiB 上限）；`timeout` 表示本地 `--timeout` 预算耗尽，而远端命令可能仍在运行。这两种情况都禁止盲目重试。
 
 ## 作为 `Claude Code` 技能安装
 

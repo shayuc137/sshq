@@ -129,6 +129,35 @@ A cleanup or migration script that timed out is usually still working, and a sec
 
 `cp` is the one command that does not inherit this default — see the [File transfer guide](file-transfer.md#transfer-timeouts).
 
+## Output Limits
+
+`sshq` buffers up to **10 MiB per output stream** (10 MiB for stdout and 10 MiB for stderr separately).
+
+If either stream exceeds 10 MiB, `sshq` keeps draining the stream so the remote command can finish on its own (still bounded by `--timeout`), then returns `error.code: "result_indeterminate"` (process exit `2`). The error message includes the remote exit code and states that the output exceeded the 10 MiB per-stream limit and was not returned. Do not blindly rerun a command with side effects — rerunning executes it again.
+
+To retrieve large output, redirect it to a remote file first and download it with `sshq cp`:
+
+```bash
+sshq exec web-1 "journalctl -u app --since '24 hours ago' > /tmp/app.log"
+sshq cp web-1:/tmp/app.log ./app.log
+```
+
+The same 10 MiB per-stream limit applies to direct execution, daemon mode, `--script-file`, and `cluster exec` (in `cluster exec`, the affected host reports `exit_code: null` with an `error` while other hosts still finish normally).
+
+## Disconnects and Lost Results
+
+`sshq` returns a normal result (`data` and `exit_code`) only when it receives a remote exit status and complete output.
+
+If the SSH connection drops mid-command, the remote closes the session without sending an exit status, or the local daemon connection drops after the command is sent, `sshq` returns `error.code: "result_indeterminate"` (process exit `2`). Partial output received before the disconnect is not returned; the error reports only how many stdout and stderr bytes arrived before the failure.
+
+Commands that take the SSH connection down with them, such as `reboot` or `shutdown`, may also return `result_indeterminate`. It depends on whether the remote sends an exit status before the connection drops:
+
+```bash
+sshq exec web-1 "reboot"
+```
+
+After a disconnect or a command like `reboot`, verify the host state before retrying or taking the next step (for example with `sshq probe web-1` or `sshq exec web-1 "uptime"`).
+
 ## Windows Encoding
 
 Windows hosts can emit text in a local code page such as `GBK`. During profile detection, `sshq` checks the Windows code page with `chcp`.
@@ -143,7 +172,7 @@ Known mappings include `936` to `gbk`, `950` to `big5`, `932` to `shift-jis`, an
 
 ## Direct vs Daemon
 
-If the daemon is already running, `sshq` can dispatch execution through it and reuse pooled SSH connections. If the daemon is unavailable or dispatch fails, `sshq` falls back to a direct connection.
+If the daemon is already running, `sshq` can dispatch execution through it and reuse pooled SSH connections. If the daemon is unavailable or the request cannot be sent, `sshq` falls back to a direct connection. If the daemon connection drops after the command has been sent, `sshq` returns `result_indeterminate` rather than re-running the command directly.
 
 Start and inspect the daemon manually:
 

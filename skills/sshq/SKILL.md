@@ -110,6 +110,15 @@ Operational commands routinely need longer: `docker compose pull`, `du -sh` over
 
 For complex Windows commands, prefer `--script-file <path> --shell powershell`. sshq runs PowerShell scripts up to 8 KiB with `-EncodedCommand` using a UTF-16LE payload; larger scripts automatically upload a UTF-8-with-BOM temporary `.ps1`, run it with `-File`, and remove it. Bash, ash, sh, and zsh scripts continue to execute through stdin.
 
+Buffered stdout and stderr are capped at **10 MiB per stream**. If either stream exceeds 10 MiB, sshq keeps draining until the command exits (bounded by `--timeout`), omits the oversized output, and returns `error.code: "result_indeterminate"` (exit `2`) with the remote exit code in `error.hint`. Do not blindly rerun side-effecting commands — redirect large output to a remote file and fetch it with `sshq cp`:
+
+```bash
+sshq exec web-1 "journalctl -u app > /tmp/app.log"
+sshq cp web-1:/tmp/app.log ./app.log
+```
+
+Mid-command disconnects, sessions closed without an exit status (possible with commands such as `reboot`), and post-dispatch daemon disconnects also return `result_indeterminate` with received byte counts instead of partial output.
+
 ## cp
 
 Direction is inferred from the `alias:path` syntax:
@@ -260,7 +269,7 @@ Parse stdout JSON first. The envelope shape carries the sshq-level outcome: `dat
 {"protocol":"sshq/3","error":{"code":"auth_failed","hint":"authentication failed for deploy@web-1:22","action":"check credentials and key file"}}
 ```
 
-Only a single remote command result carries top-level `exit_code`; `0` means remote success and any non-zero value is the exact remote failure code. Other completed commands return `data` without top-level `exit_code`. Error envelopes contain neither `data` nor `exit_code`.
+Only a single remote command result carries top-level `exit_code`, and only when sshq received both the remote exit status and complete output (within the 10 MiB per-stream limit); `0` means remote success and any non-zero value is the exact remote failure code. Other completed commands return `data` without top-level `exit_code`. Error envelopes contain neither `data` nor `exit_code`.
 
 Every JSON envelope carries `protocol: "sshq/3"`. The machine-readable contract is [`schemas/envelope-v3.schema.json`](https://github.com/shayuc137/sshq/blob/main/schemas/envelope-v3.schema.json).
 
@@ -274,13 +283,13 @@ Process exit status is always tri-state: `0` = completed with a successful resul
 | `host_not_found` | Alias is absent from SSH config | Run `sshq ls` and choose a valid alias |
 | `config_unavailable` | SSH config is missing, unreadable, or cannot be saved | Check `~/.ssh/config` and its permissions |
 | `network_error` | Dial, DNS, or port connectivity failed | Fix connectivity, then retry |
-| `timeout` | The local execution deadline expired; the remote command may still be running | Increase `--timeout` or run the command in the background |
+| `timeout` | The local execution deadline expired; the remote command may still be running | Follow `error.action`: increase `--timeout`, run the command in the background, or redirect output to a remote file if it passed 10 MiB |
 | `auth_failed` | Authentication was rejected | Check credentials and key files |
 | `host_key_unknown` | The host key has not been trusted yet | Ask the user, then run `sshq trust <alias>` |
 | `host_key_mismatch` | The stored host key changed | Verify the change, then run `sshq trust <alias> --replace` |
 | `policy_blocked` | Capability policy denied the operation | Run `sshq policy check`; ask the user to grant access if appropriate |
 | `credential_error` | The credential store is locked, missing an entry, or damaged | Run `sshq credential set` or check the passphrase |
-| `result_indeterminate` | The operation may have run, but its result was lost | Do not retry blindly; verify remote state first |
+| `result_indeterminate` | The operation may have run, but its result was lost (disconnect, no exit status, daemon disconnect) or `exec` output exceeded 10 MiB per stream (exit code is in `error.hint`, output omitted) | Do not retry blindly; verify remote state first. For large output, redirect to a remote file and fetch with `sshq cp` |
 | `transfer_failed` | The transfer stopped with a known incomplete result | Follow `error.hint`, then retry |
 | `daemon_error` | The daemon returned an invalid response or protocol error | Run `sshq daemon status`, or retry with `--no-daemon` |
 | `audit_write_failed` | Fail-closed audit logging could not write | Fix the `[audit]` path or permissions |

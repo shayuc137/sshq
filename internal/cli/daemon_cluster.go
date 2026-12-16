@@ -152,15 +152,13 @@ func (dc *daemonContext) handleClusterExec(conn net.Conn, raw json.RawMessage) {
 				return
 			}
 
-			stdout := trimTrailingNewline(result.Stdout)
-			if stdout != "" {
-				sendClusterFrame(conn, &mu, ipc.ClusterFrame{Alias: alias, Type: "stdout", Data: stdout})
+			// recvClusterFrames trims one trailing newline after reassembly, just like direct execution.
+			for _, chunk := range execOutputChunks(result.Stdout) {
+				sendClusterFrame(conn, &mu, ipc.ClusterFrame{Alias: alias, Type: "stdout", Data: chunk})
 			}
-			stderr := trimTrailingNewline(result.Stderr)
-			if stderr != "" {
-				sendClusterFrame(conn, &mu, ipc.ClusterFrame{Alias: alias, Type: "stderr", Data: stderr})
+			for _, chunk := range execOutputChunks(result.Stderr) {
+				sendClusterFrame(conn, &mu, ipc.ClusterFrame{Alias: alias, Type: "stderr", Data: chunk})
 			}
-
 			sendClusterFrame(conn, &mu, ipc.ClusterFrame{Alias: alias, Type: "exit", Code: result.ExitCode})
 
 			mu.Lock()
@@ -202,7 +200,10 @@ func (dc *daemonContext) handleClusterExec(conn net.Conn, raw json.RawMessage) {
 func sendClusterFrame(conn net.Conn, mu *sync.Mutex, cf ipc.ClusterFrame) {
 	b, _ := json.Marshal(cf)
 	mu.Lock()
-	ipc.Send(conn, ipc.Frame{Type: "cluster", Payload: json.RawMessage(b)})
+	if err := ipc.Send(conn, ipc.Frame{Type: "cluster", Payload: json.RawMessage(b)}); err != nil {
+		// Never let a later exit or summary certify a partial stream.
+		conn.Close()
+	}
 	mu.Unlock()
 }
 

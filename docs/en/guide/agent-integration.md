@@ -119,7 +119,7 @@ The full envelope for a successful exec:
 
 ## Reading exit_code Correctly
 
-A `data` envelope means sshq completed the call. For a single remote command, top-level `exit_code` is the exact remote result: `0` means success and any non-zero value means the remote command failed.
+A `data` envelope for `exec` means sshq received the remote exit status and complete output (within the 10 MiB per-stream limit). Top-level `exit_code` is the exact remote result: `0` means success and any non-zero value means the remote command failed.
 
 A remote command that fails with exit code 2:
 
@@ -150,6 +150,27 @@ Summary:
 | `data`, exec `exit_code` non-zero, or another unsuccessful result | `1` | Completed with an unsuccessful result |
 | `error` | `2` | sshq could not complete the operation; branch on `error.code` |
 
+### Output Limits and Lost Outcomes (`result_indeterminate`)
+
+sshq buffers up to **10 MiB per output stream** (stdout and stderr separately) and returns `error.code: "result_indeterminate"` (process exit `2`, no `data`) whenever the outcome cannot be delivered completely:
+
+- **Output over 10 MiB per stream**: sshq keeps draining the stream so the remote command can finish (bounded by `--timeout`), omits the oversized output, and puts the remote exit code in `error.hint`:
+
+```json
+{"protocol":"sshq/3","error":{"code":"result_indeterminate","hint":"remote command finished with exit code 0; output exceeded the 10 MiB per-stream limit and was not returned","action":"verify remote state first: rerunning executes the command again. For large output, redirect it to a remote file and fetch it with sshq cp"}}
+```
+
+Do not rerun side-effecting commands just to capture output. Redirect large output to a remote file and download it with `sshq cp`:
+
+```bash
+sshq exec web-1 "journalctl -u app --since '24 hours ago' > /tmp/app.log"
+sshq cp web-1:/tmp/app.log ./app.log
+```
+
+- **Disconnects and missing exit status**: A dropped SSH connection, a session closed without an exit status (which can happen with commands like `reboot` or `shutdown`), or a lost daemon connection after dispatch returns `result_indeterminate`. Partial output is not returned; `error.hint` reports only the received stdout and stderr byte counts.
+
+The same rules apply to `--script-file`, daemon mode, and `cluster exec` (where the affected host entry has `exit_code: null` and an `error` field without affecting other hosts).
+
 ## Suggested Error Actions
 
 Text errors use a two-line format:
@@ -170,9 +191,9 @@ Common actions include:
 - `run: sshq trust myhost`
 - `if expected, run: sshq trust myhost --replace`
 - `run 'sshq ls' to see available hosts`
-- `retry or use --no-daemon`
+- `verify remote state before retrying`
 
-Agents should branch programmatically on `error.code`, surface `error.hint` to users, and use `error.action` as the next command suggestion. Two codes ask for extra care before retrying: `result_indeterminate` means the operation may already have run, and `timeout` means the local `--timeout` deadline expired while the remote command may still be running — in both cases verify remote state instead of retrying blindly.
+Agents should branch programmatically on `error.code`, surface `error.hint` to users, and use `error.action` as the next command suggestion. Two codes ask for extra care before retrying: `result_indeterminate` means the operation may already have run (for example, a mid-command disconnect, `reboot`, a lost daemon connection, or a command that finished with output over 10 MiB per stream), and `timeout` means the local `--timeout` deadline expired while the remote command may still be running — in both cases verify remote state instead of retrying blindly.
 
 ## Install as a Claude Code Skill
 

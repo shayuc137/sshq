@@ -195,7 +195,7 @@ func recvClusterFrames(w *output.Writer, conn net.Conn) error {
 	for {
 		msg, err := ipc.Recv(conn)
 		if err != nil {
-			return output.Errorf("daemon connection lost", "").WithCode(output.CodeResultIndeterminate)
+			return runErrorToOutput(fmt.Errorf("local daemon connection lost. Commands may have run and cluster results are incomplete"))
 		}
 
 		var frame ipc.Frame
