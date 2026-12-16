@@ -141,7 +141,7 @@ func TestRender_PrettyMode(t *testing.T) {
 
 func TestExec_JSONMode(t *testing.T) {
 	w, out, _ := jsonWriter()
-	w.Exec(&ExecResult{ExitCode: 0, Stdout: "hi\n", Host: "rn", DurationMs: 42})
+	w.Exec(&ExecResult{ExitCode: 0, Stdout: "hi\n", Host: "web-1", DurationMs: 42})
 	var env map[string]any
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		t.Fatalf("invalid JSON: %v", err)
@@ -156,8 +156,8 @@ func TestExec_JSONMode(t *testing.T) {
 	if env["exit_code"].(float64) != 0 {
 		t.Errorf("exit_code = %v, want 0", env["exit_code"])
 	}
-	if data["alias"] != "rn" {
-		t.Errorf("data.alias = %v, want rn", data["alias"])
+	if data["alias"] != "web-1" {
+		t.Errorf("data.alias = %v, want web-1", data["alias"])
 	}
 	if _, ok := data["host"]; ok {
 		t.Errorf("data unexpectedly contains host: %v", data)
@@ -169,7 +169,7 @@ func TestExec_JSONMode(t *testing.T) {
 
 func TestExec_JSONMode_NonZeroExit(t *testing.T) {
 	w, out, _ := jsonWriter()
-	w.Exec(&ExecResult{ExitCode: 3, Stderr: "failed\n", Host: "rn"})
+	w.Exec(&ExecResult{ExitCode: 3, Stderr: "failed\n", Host: "web-1"})
 
 	var env map[string]any
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {

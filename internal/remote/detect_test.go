@@ -36,7 +36,7 @@ func TestParsePosixOutput(t *testing.T) {
 		},
 		{
 			name:   "darwin zsh",
-			input:  "OS=Darwin\nSHELL=zsh\nHOME=/Users/shayu\n",
+			input:  "OS=Darwin\nSHELL=zsh\nHOME=/Users/alice\n",
 			wantOS: Darwin,
 			wantSh: Zsh,
 		},
@@ -60,7 +60,7 @@ func TestParsePosixOutput(t *testing.T) {
 		},
 		{
 			name:    "unknown OS should fallback",
-			input:   "OS=\nSHELL=sh\nHOME=C:\\Users\\szdos\n",
+			input:   "OS=\nSHELL=sh\nHOME=C:\\Users\\alice\n",
 			wantErr: true,
 		},
 		{

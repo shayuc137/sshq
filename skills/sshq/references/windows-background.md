@@ -15,19 +15,19 @@ Use a scheduled task for work that must survive the SSH session. Start-Process c
 Create a startup task that runs as SYSTEM:
 
 ~~~bash
-sshq exec company-win 'schtasks /Create /TN "sshq-support" /SC ONSTART /RU SYSTEM /TR "C:\Program Files\Support Tool\support.exe" /F'
+sshq exec win-1 'schtasks /Create /TN "sshq-support" /SC ONSTART /RU SYSTEM /TR "C:\Program Files\Support Tool\support.exe" /F'
 ~~~
 
 Query its definition and latest result:
 
 ~~~bash
-sshq exec company-win 'schtasks /Query /TN "sshq-support" /V /FO LIST'
+sshq exec win-1 'schtasks /Query /TN "sshq-support" /V /FO LIST'
 ~~~
 
 Delete it during cleanup:
 
 ~~~bash
-sshq exec company-win 'schtasks /Delete /TN "sshq-support" /F'
+sshq exec win-1 'schtasks /Delete /TN "sshq-support" /F'
 ~~~
 
 For commands with PowerShell variables, multiple actions, or nested quoting, write a .ps1 file and execute it with --script-file rather than expanding the one-line command.

@@ -291,28 +291,28 @@ func TestRecvClusterFramesMultiHostText(t *testing.T) {
 
 func TestResolveClusterAliasesHostsFlag(t *testing.T) {
 	store := clusterStoreForTest(t, `
-Host rn
+Host web-1
     HostName 192.0.2.10
-Host wee
+Host web-2
     HostName 192.0.2.11
-Host ali
+Host web-3
     HostName 192.0.2.12
 `)
 
-	aliases, err := resolveClusterAliases(store, "rn, wee, rn", "", "", false)
+	aliases, err := resolveClusterAliases(store, "web-1, web-2, web-1", "", "", false)
 	if err != nil {
 		t.Fatalf("resolveClusterAliases returned error: %v", err)
 	}
-	want := []string{"rn", "wee"}
+	want := []string{"web-1", "web-2"}
 	if !sameAliases(aliases, want) {
 		t.Fatalf("aliases = %v, want %v", aliases, want)
 	}
 }
 
 func TestResolveClusterAliasesHostsFlagMutuallyExclusive(t *testing.T) {
-	store := clusterStoreForTest(t, "Host rn\n    HostName 192.0.2.10\n")
+	store := clusterStoreForTest(t, "Host web-1\n    HostName 192.0.2.10\n")
 
-	_, err := resolveClusterAliases(store, "rn", "", "", true)
+	_, err := resolveClusterAliases(store, "web-1", "", "", true)
 	var cmdErr *output.CmdError
 	if !errors.As(err, &cmdErr) {
 		t.Fatalf("expected output.CmdError, got %v", err)
@@ -323,9 +323,9 @@ func TestResolveClusterAliasesHostsFlagMutuallyExclusive(t *testing.T) {
 }
 
 func TestResolveClusterAliasesHostsFlagMissingAliases(t *testing.T) {
-	store := clusterStoreForTest(t, "Host rn\n    HostName 192.0.2.10\n")
+	store := clusterStoreForTest(t, "Host web-1\n    HostName 192.0.2.10\n")
 
-	_, err := resolveClusterAliases(store, "rn,missing,ghost", "", "", false)
+	_, err := resolveClusterAliases(store, "web-1,missing,ghost", "", "", false)
 	var cmdErr *output.CmdError
 	if !errors.As(err, &cmdErr) {
 		t.Fatalf("expected output.CmdError, got %v", err)
@@ -338,10 +338,10 @@ func TestResolveClusterAliasesHostsFlagMissingAliases(t *testing.T) {
 func TestResolveClusterAliasesEnvironmentFilter(t *testing.T) {
 	store := clusterStoreForTest(t, `
 # sshq:environment=development
-Host rn
+Host web-1
     HostName 192.0.2.10
 # sshq:environment=production
-Host wee
+Host web-2
     HostName 192.0.2.11
 `)
 
@@ -349,7 +349,7 @@ Host wee
 	if err != nil {
 		t.Fatalf("resolveClusterAliases returned error: %v", err)
 	}
-	want := []string{"rn"}
+	want := []string{"web-1"}
 	if !sameAliases(aliases, want) {
 		t.Fatalf("aliases = %v, want %v", aliases, want)
 	}

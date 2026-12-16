@@ -8,7 +8,7 @@
 sshq cluster exec "<command>" --all
 sshq cluster exec "<command>" --tag web
 sshq cluster exec "<command>" --env production
-sshq cluster exec "<command>" --hosts rn,wee,ali
+sshq cluster exec "<command>" --hosts web-1,web-2,db-1
 ```
 
 Always quote the remote command. Each run needs a host selector.
@@ -18,7 +18,7 @@ Always quote the remote command. Each run needs a host selector.
 | `--all` | Every concrete host alias in the active SSH config. |
 | `--tag web` | Hosts whose `tags` metadata contains `web`. |
 | `--env production` | Hosts whose `environment` metadata is `production`. |
-| `--hosts rn,wee,ali` | Exactly the listed aliases, comma-separated. |
+| `--hosts web-1,web-2,db-1` | Exactly the listed aliases, comma-separated. |
 
 `--tag` and `--env` can be combined. `--hosts` is exclusive and cannot be used with `--tag`, `--env`, or `--all`.
 
@@ -75,7 +75,7 @@ sshq cluster exec "systemctl status nginx --no-pager" --tag web --env production
 Use `--hosts` when the target list should be fixed and independent of metadata.
 
 ```bash
-sshq cluster exec "hostname" --hosts rn,wee,ali
+sshq cluster exec "hostname" --hosts web-1,web-2,db-1
 sshq cluster exec "uptime" --hosts web-1,web-2,web-3
 sshq cluster exec "hostname" --hosts "web-1, web-2, web-1"
 ```

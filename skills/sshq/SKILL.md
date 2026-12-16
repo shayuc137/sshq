@@ -96,7 +96,7 @@ Always quote the command string — bare flags like `-a` are otherwise consumed 
 Merge independent queries into one call to cut round-trips:
 
 ```bash
-sshq exec ali "hostname && uptime && df -h"
+sshq exec web-1 "hostname && uptime && df -h"
 sshq exec <alias> --script-file <path> --shell bash --no-daemon
 ```
 
@@ -124,10 +124,10 @@ Mid-command disconnects, sessions closed without an exit status (possible with c
 Direction is inferred from the `alias:path` syntax:
 
 ```bash
-sshq cp ./app.tar.gz ali:/tmp/           # upload
-sshq cp ali:/var/log/app.log ./          # download
-sshq cp ali:/data/dump.sql rn:/backup/   # server-to-server relay
-sshq cp -r ./app ali:/srv/               # directory: creates /srv/app/
+sshq cp ./app.tar.gz web-1:/tmp/              # upload
+sshq cp web-1:/var/log/app.log ./             # download
+sshq cp web-1:/data/dump.sql web-2:/backup/   # server-to-server relay
+sshq cp -r ./app web-1:/srv/                  # directory: creates /srv/app/
 ```
 
 Flags: `-r` (recursive), `--mkdirs`, `--no-progress`, `--no-daemon`.
@@ -145,7 +145,7 @@ Transfer engine: tries SFTP first, falls back to raw SSH byte stream when the re
 Run a command across multiple hosts concurrently. Hosts are selected by explicit aliases, tag, environment, or `--all`:
 
 ```bash
-sshq cluster exec "hostname" --hosts rn,wee
+sshq cluster exec "hostname" --hosts web-1,web-2
 sshq cluster exec "uptime" --tag web
 sshq cluster exec "df -h" --env production
 sshq cluster exec "systemctl status nginx" --all
@@ -164,8 +164,8 @@ Flags: `--hosts <a,b>`, `--tag <t>`, `--env <e>`, `--all`, `--concurrency <n>` (
 ## tunnel
 
 ```bash
-sshq tunnel start ali -L 8080:localhost:80      # local forward
-sshq tunnel start ali -R 9090:localhost:3000     # remote forward
+sshq tunnel start web-1 -L 8080:localhost:80      # local forward
+sshq tunnel start web-1 -R 9090:localhost:3000    # remote forward
 sshq tunnel list                                  # show active tunnels
 sshq tunnel stop <tunnel-id>                      # stop a tunnel
 ```

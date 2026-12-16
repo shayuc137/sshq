@@ -18,7 +18,7 @@ func TestAuditCommandPretty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
-	if err := logger.Record(auditpkg.ExecEntry("ali", "hostname", auditpkg.ResultSuccess, 0, 7, auditpkg.SourceDirect)); err != nil {
+	if err := logger.Record(auditpkg.ExecEntry("web-1", "hostname", auditpkg.ResultSuccess, 0, 7, auditpkg.SourceDirect)); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 	if err := logger.Close(); err != nil {
@@ -29,7 +29,7 @@ func TestAuditCommandPretty(t *testing.T) {
 	if err := os.MkdirAll(configDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	configBody := "Host ali\n  HostName 192.0.2.10\n  User tester\n"
+	configBody := "Host web-1\n  HostName 192.0.2.10\n  User tester\n"
 	sshConfig := filepath.Join(dir, "ssh_config")
 	if err := os.WriteFile(sshConfig, []byte(configBody), 0600); err != nil {
 		t.Fatalf("WriteFile ssh config: %v", err)
@@ -50,7 +50,7 @@ func TestAuditCommandPretty(t *testing.T) {
 		t.Fatalf("audit command failed: %v\nstderr=%s", err, errOut.String())
 	}
 	got := out.String()
-	if !strings.Contains(got, "direct exec ali success") || !strings.Contains(got, `summary="hostname"`) {
+	if !strings.Contains(got, "direct exec web-1 success") || !strings.Contains(got, `summary="hostname"`) {
 		t.Fatalf("audit output = %q", got)
 	}
 }

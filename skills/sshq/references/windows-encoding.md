@@ -32,7 +32,7 @@ for ($i = 0; $i -lt $b64.Length; $i += 120) {
 Decode locally by joining the lines:
 
 ~~~bash
-sshq exec company-win --script-file ./list-desktop.ps1 --shell powershell \
+sshq exec win-1 --script-file ./list-desktop.ps1 --shell powershell \
   | jq -r '.data.stdout' | tr -d '\n' | base64 -d
 ~~~
 
@@ -46,7 +46,7 @@ cat > open-dir.ps1 <<EOF
 \$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$B64'))
 Get-ChildItem -LiteralPath "C:/Users/support/Desktop/\$name"
 EOF
-sshq exec company-win --script-file ./open-dir.ps1 --shell powershell
+sshq exec win-1 --script-file ./open-dir.ps1 --shell powershell
 ~~~
 
 ## Status

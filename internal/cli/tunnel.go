@@ -39,8 +39,8 @@ func newTunnelStartCommand() *cobra.Command {
 		Long: `Start an SSH tunnel for port forwarding.
 
 Examples:
-  sshq tunnel start ali -L 8080:localhost:80     local forward
-  sshq tunnel start ali -R 9090:localhost:3000    remote forward`,
+  sshq tunnel start web-1 -L 8080:localhost:80    local forward
+  sshq tunnel start web-1 -R 9090:localhost:3000  remote forward`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			store := configFrom(cmd.Context())

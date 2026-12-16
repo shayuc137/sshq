@@ -22,7 +22,7 @@ func TestRecordAndQuery(t *testing.T) {
 	}
 	defer logger.Close()
 
-	if err := logger.Record(ExecEntry("ali", "echo password=secret", ResultSuccess, 0, 12, SourceDirect)); err != nil {
+	if err := logger.Record(ExecEntry("web-1", "echo password=secret", ResultSuccess, 0, 12, SourceDirect)); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 
@@ -34,7 +34,7 @@ func TestRecordAndQuery(t *testing.T) {
 		t.Fatalf("entries len = %d, want 1", len(entries))
 	}
 	got := entries[0]
-	if got.SchemaVersion != SchemaVersion || got.Alias != "ali" || got.Operation != OperationExec {
+	if got.SchemaVersion != SchemaVersion || got.Alias != "web-1" || got.Operation != OperationExec {
 		t.Fatalf("unexpected entry: %+v", got)
 	}
 	if got.Result != ResultSuccess || got.DurationMs != 12 || got.Source != SourceDirect {
@@ -66,7 +66,7 @@ func TestNewLoggerExpandsHome(t *testing.T) {
 		t.Fatalf("expanded audit file not created: %v", err)
 	}
 
-	if err := logger.Record(ExecEntry("ali", "uptime", ResultSuccess, 0, 1, SourceDirect)); err != nil {
+	if err := logger.Record(ExecEntry("web-1", "uptime", ResultSuccess, 0, 1, SourceDirect)); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 
@@ -75,8 +75,8 @@ func TestNewLoggerExpandsHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Query: %v", err)
 	}
-	if len(entries) != 1 || entries[0].Alias != "ali" {
-		t.Fatalf("query via ~ path = %+v, want 1 entry for ali", entries)
+	if len(entries) != 1 || entries[0].Alias != "web-1" {
+		t.Fatalf("query via ~ path = %+v, want 1 entry for web-1", entries)
 	}
 }
 
@@ -102,7 +102,7 @@ func TestRotation(t *testing.T) {
 	defer logger.Close()
 
 	for i := 0; i < 3; i++ {
-		if err := logger.Record(ExecEntry("ali", strings.Repeat("x", 50), ResultSuccess, 0, int64(i), SourceDirect)); err != nil {
+		if err := logger.Record(ExecEntry("web-1", strings.Repeat("x", 50), ResultSuccess, 0, int64(i), SourceDirect)); err != nil {
 			t.Fatalf("Record %d: %v", i, err)
 		}
 	}
@@ -134,9 +134,9 @@ func TestQueryFilter(t *testing.T) {
 
 	base := time.Date(2026, 6, 29, 12, 0, 0, 0, time.UTC)
 	entries := []Entry{
-		{Timestamp: base.Add(1 * time.Second).Format(time.RFC3339Nano), Alias: "ali", Operation: OperationExec, Summary: "one", Result: ResultSuccess, Source: SourceDirect},
-		{Timestamp: base.Add(2 * time.Second).Format(time.RFC3339Nano), Alias: "rn", Operation: OperationCP, Summary: "two", Result: ResultSuccess, Source: SourceDirect},
-		{Timestamp: base.Add(3 * time.Second).Format(time.RFC3339Nano), Alias: "ali", Operation: OperationCP, Summary: "three", Result: ResultSuccess, Source: SourceDirect},
+		{Timestamp: base.Add(1 * time.Second).Format(time.RFC3339Nano), Alias: "web-1", Operation: OperationExec, Summary: "one", Result: ResultSuccess, Source: SourceDirect},
+		{Timestamp: base.Add(2 * time.Second).Format(time.RFC3339Nano), Alias: "web-2", Operation: OperationCP, Summary: "two", Result: ResultSuccess, Source: SourceDirect},
+		{Timestamp: base.Add(3 * time.Second).Format(time.RFC3339Nano), Alias: "web-1", Operation: OperationCP, Summary: "three", Result: ResultSuccess, Source: SourceDirect},
 	}
 	for _, entry := range entries {
 		if err := logger.Record(entry); err != nil {
@@ -144,7 +144,7 @@ func TestQueryFilter(t *testing.T) {
 		}
 	}
 
-	byAlias, err := Query(path, QueryOpts{Alias: "ali"})
+	byAlias, err := Query(path, QueryOpts{Alias: "web-1"})
 	if err != nil {
 		t.Fatalf("Query alias: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestScriptSummary(t *testing.T) {
 
 func TestCorruptLineSkip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.log")
-	entry := ExecEntry("ali", "hostname", ResultSuccess, 0, 1, SourceDirect)
+	entry := ExecEntry("web-1", "hostname", ResultSuccess, 0, 1, SourceDirect)
 	raw, err := json.Marshal(entry)
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)

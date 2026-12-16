@@ -8,7 +8,7 @@
 sshq cluster exec "<command>" --all
 sshq cluster exec "<command>" --tag web
 sshq cluster exec "<command>" --env production
-sshq cluster exec "<command>" --hosts rn,wee,ali
+sshq cluster exec "<command>" --hosts web-1,web-2,db-1
 ```
 
 远端命令建议加引号。每次执行都需要一个主机选择器。
@@ -18,7 +18,7 @@ sshq cluster exec "<command>" --hosts rn,wee,ali
 | `--all` | 当前 SSH 配置里的所有具体主机别名。 |
 | `--tag web` | `tags` 元数据包含 `web` 的主机。 |
 | `--env production` | `environment` 元数据等于 `production` 的主机。 |
-| `--hosts rn,wee,ali` | 逗号分隔的明确别名列表。 |
+| `--hosts web-1,web-2,db-1` | 逗号分隔的明确别名列表。 |
 
 `--tag` 和 `--env` 可以组合。`--hosts` 是独占选择器，不能和 `--tag`、`--env`、`--all` 一起使用。
 
@@ -75,7 +75,7 @@ sshq cluster exec "systemctl status nginx --no-pager" --tag web --env production
 目标列表固定、无需依赖元数据时，使用 `--hosts`。
 
 ```bash
-sshq cluster exec "hostname" --hosts rn,wee,ali
+sshq cluster exec "hostname" --hosts web-1,web-2,db-1
 sshq cluster exec "uptime" --hosts web-1,web-2,web-3
 sshq cluster exec "hostname" --hosts "web-1, web-2, web-1"
 ```

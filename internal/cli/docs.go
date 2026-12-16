@@ -395,27 +395,27 @@ const windowsPathRecipes = `---
 Use forward slashes in Windows remote paths. This keeps the alias:path boundary unambiguous and works with the SFTP path model:
 
 ~~~text
-company-win:C:/Users/support/Desktop/report.txt
-company-win:C:/Program Files/Support Tool/config.json
+win-1:C:/Users/support/Desktop/report.txt
+win-1:C:/Program Files/Support Tool/config.json
 ~~~
 
 Quote the complete endpoint when a path contains spaces. Add --mkdirs when the remote parent directory may not exist:
 
 ~~~bash
-sshq cp --mkdirs ./support.exe 'company-win:C:/Program Files/Support Tool/support.exe'
-sshq cp 'company-win:C:/Program Files/Support Tool/support.log' './support logs/'
+sshq cp --mkdirs ./support.exe 'win-1:C:/Program Files/Support Tool/support.exe'
+sshq cp 'win-1:C:/Program Files/Support Tool/support.log' './support logs/'
 ~~~
 
 A local Windows drive path such as C:/Temp/input.txt remains local; a remote Windows path always includes the alias prefix:
 
 ~~~bash
-sshq cp 'C:/Temp/input.txt' 'company-win:C:/Users/support/Desktop/input.txt'
+sshq cp 'C:/Temp/input.txt' 'win-1:C:/Users/support/Desktop/input.txt'
 ~~~
 
 For complex PowerShell expressions or paths containing PowerShell variables, put the script in a local .ps1 file:
 
 ~~~bash
-sshq exec company-win --script-file ./inspect-paths.ps1 --shell powershell
+sshq exec win-1 --script-file ./inspect-paths.ps1 --shell powershell
 ~~~
 `
 
@@ -445,7 +445,7 @@ for ($i = 0; $i -lt $b64.Length; $i += 120) {
 Decode locally by joining the lines:
 
 ~~~bash
-sshq exec company-win --script-file ./list-desktop.ps1 --shell powershell \
+sshq exec win-1 --script-file ./list-desktop.ps1 --shell powershell \
   | jq -r '.data.stdout' | tr -d '\n' | base64 -d
 ~~~
 
@@ -459,7 +459,7 @@ cat > open-dir.ps1 <<EOF
 \$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$B64'))
 Get-ChildItem -LiteralPath "C:/Users/support/Desktop/\$name"
 EOF
-sshq exec company-win --script-file ./open-dir.ps1 --shell powershell
+sshq exec win-1 --script-file ./open-dir.ps1 --shell powershell
 ~~~
 
 ## Status
@@ -476,19 +476,19 @@ Use a scheduled task for work that must survive the SSH session. Start-Process c
 Create a startup task that runs as SYSTEM:
 
 ~~~bash
-sshq exec company-win 'schtasks /Create /TN "sshq-support" /SC ONSTART /RU SYSTEM /TR "C:\Program Files\Support Tool\support.exe" /F'
+sshq exec win-1 'schtasks /Create /TN "sshq-support" /SC ONSTART /RU SYSTEM /TR "C:\Program Files\Support Tool\support.exe" /F'
 ~~~
 
 Query its definition and latest result:
 
 ~~~bash
-sshq exec company-win 'schtasks /Query /TN "sshq-support" /V /FO LIST'
+sshq exec win-1 'schtasks /Query /TN "sshq-support" /V /FO LIST'
 ~~~
 
 Delete it during cleanup:
 
 ~~~bash
-sshq exec company-win 'schtasks /Delete /TN "sshq-support" /F'
+sshq exec win-1 'schtasks /Delete /TN "sshq-support" /F'
 ~~~
 
 For commands with PowerShell variables, multiple actions, or nested quoting, write a .ps1 file and execute it with --script-file rather than expanding the one-line command.

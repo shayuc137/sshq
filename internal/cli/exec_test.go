@@ -107,8 +107,8 @@ func TestInvalidateSuspectedStaleProfileKeepsOrdinaryExit(t *testing.T) {
 }
 
 func TestRootShortcutRequiresConfiguredAlias(t *testing.T) {
-	cmd, _, _ := rootCommandForTest(t, "rn")
-	cmd.SetArgs([]string{"rn"})
+	cmd, _, _ := rootCommandForTest(t, "web-1")
+	cmd.SetArgs([]string{"web-1"})
 
 	err := cmd.Execute()
 	var cmdErr *output.CmdError
@@ -128,18 +128,18 @@ func TestRootShortcutSupportsExecFlags(t *testing.T) {
 	}{
 		{
 			name: "canonical",
-			args: []string{"exec", "rn", "echo ok", "--script-file", missingScript, "--shell", "bash", "--no-daemon"},
+			args: []string{"exec", "web-1", "echo ok", "--script-file", missingScript, "--shell", "bash", "--no-daemon"},
 		},
 		{
 			name: "shortcut",
-			args: []string{"rn", "echo ok", "--script-file", missingScript, "--shell", "bash", "--no-daemon"},
+			args: []string{"web-1", "echo ok", "--script-file", missingScript, "--shell", "bash", "--no-daemon"},
 		},
 	}
 
 	var wantHint string
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd, _, _ := rootCommandForTest(t, "rn")
+			cmd, _, _ := rootCommandForTest(t, "web-1")
 			cmd.SetArgs(tt.args)
 
 			err := cmd.Execute()
@@ -217,7 +217,7 @@ func TestRecvExecFramesJSONEnvelope(t *testing.T) {
 
 			out := &bytes.Buffer{}
 			w := output.New(out, &bytes.Buffer{}, output.WithJSON())
-			err := recvExecFrames(w, clientConn, "rn")
+			err := recvExecFrames(w, clientConn, "web-1")
 			clientConn.Close()
 
 			var exitErr *exec.ExitError
@@ -240,7 +240,7 @@ func TestRecvExecFramesJSONEnvelope(t *testing.T) {
 			if env.ExitCode != tt.wantCode {
 				t.Fatalf("envelope = %+v, want exit_code=%d", env, tt.wantCode)
 			}
-			if env.Data.ExitCode != nil || env.Data.Host != nil || env.Data.Alias != "rn" {
+			if env.Data.ExitCode != nil || env.Data.Host != nil || env.Data.Alias != "web-1" {
 				t.Fatalf("exec data schema = %+v", env.Data)
 			}
 			if env.Data.Stdout != "hello\n" {
@@ -259,7 +259,7 @@ func TestRecvExecFramesConnectionLostAfterCommandSentIsIndeterminate(t *testing.
 	}()
 
 	w := output.New(&bytes.Buffer{}, &bytes.Buffer{}, output.WithJSON())
-	err := recvExecFrames(w, clientConn, "rn")
+	err := recvExecFrames(w, clientConn, "web-1")
 	_ = clientConn.Close()
 
 	ce := requireLostResult(t, err)

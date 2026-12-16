@@ -25,15 +25,15 @@ func newCpCommand() *cobra.Command {
 		Use:   "cp <src> <dst>",
 		Short: "Copy files between local and remote hosts",
 		Long: `Copy files using alias:path syntax to determine direction:
-  sshq cp local.txt ali:/tmp/          upload
-  sshq cp ali:/var/log/app.log ./      download
-  sshq cp ali:/data/f.tar rn:/backup/  server-to-server relay
+  sshq cp local.txt web-1:/tmp/             upload
+  sshq cp web-1:/var/log/app.log ./         download
+  sshq cp web-1:/data/f.tar web-2:/backup/  server-to-server relay
 
 Destinations follow cp/scp. If dst ends in / or is an existing directory, the
 source lands inside it under its own name; otherwise dst is the new name.
-  sshq cp -r ./app ali:/srv/           creates /srv/app/
-  sshq cp -r ./app ali:/srv/app2       creates /srv/app2/ if it does not exist
-  sshq cp -r ./app/. ali:/srv/app2     copies only the contents of ./app
+  sshq cp -r ./app web-1:/srv/        creates /srv/app/
+  sshq cp -r ./app web-1:/srv/app2    creates /srv/app2/ if it does not exist
+  sshq cp -r ./app/. web-1:/srv/app2  copies only the contents of ./app
 
 A trailing / always means "inside", so that form gives the same result when
 retried. If that directory does not exist on the remote yet, add --mkdirs.`,
@@ -195,7 +195,7 @@ const daemonDeadlineGrace = 5 * time.Second
 // The lever here is the IPC socket's read deadline, which unix sockets support
 // on every platform sshq targets. That is what makes this fix possible at all —
 // the transfer's own SSH channel has no deadline, which is why a wedged copy
-// cannot be interrupted on the daemon side (see the dev-guide gotcha).
+// cannot be interrupted on the daemon side (see docs/dev/file-transfer.md).
 func recvTransferFrames(w *output.Writer, conn net.Conn, overall time.Time) error {
 	for {
 		deadline := time.Now().Add(frameStallTimeout)

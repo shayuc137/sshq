@@ -113,9 +113,9 @@ func TestCheckMeasuresDialerLatency(t *testing.T) {
 }
 
 func TestRenderCompact(t *testing.T) {
-	ok := Result{Alias: "ali", Host: "1.2.3.4", Port: "22", Reachable: true, LatencyMs: 42}
+	ok := Result{Alias: "web-1", Host: "1.2.3.4", Port: "22", Reachable: true, LatencyMs: 42}
 	got := RenderCompact(ok)
-	want := "ali 1.2.3.4:22 ok 42ms"
+	want := "web-1 1.2.3.4:22 ok 42ms"
 	if got != want {
 		t.Errorf("RenderCompact(ok) = %q, want %q", got, want)
 	}

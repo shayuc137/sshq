@@ -35,7 +35,7 @@ func drainConn(t *testing.T) (net.Conn, net.Conn) {
 func TestSendAuditDisabled(t *testing.T) {
 	conn, _ := drainConn(t)
 	dc := &daemonContext{auditEnabled: false, auditLog: nil}
-	if !dc.sendAudit(conn, audit.ExecEntry("ali", "uptime", audit.ResultSuccess, 0, 1, audit.SourceDaemon)) {
+	if !dc.sendAudit(conn, audit.ExecEntry("web-1", "uptime", audit.ResultSuccess, 0, 1, audit.SourceDaemon)) {
 		t.Fatal("sendAudit returned false while audit disabled; should proceed")
 	}
 }
@@ -45,7 +45,7 @@ func TestSendAuditDisabled(t *testing.T) {
 func TestSendAuditEnabledNilLoggerFailsClosed(t *testing.T) {
 	conn, _ := drainConn(t)
 	dc := &daemonContext{auditEnabled: true, auditLog: nil}
-	if dc.sendAudit(conn, audit.ExecEntry("ali", "uptime", audit.ResultSuccess, 0, 1, audit.SourceDaemon)) {
+	if dc.sendAudit(conn, audit.ExecEntry("web-1", "uptime", audit.ResultSuccess, 0, 1, audit.SourceDaemon)) {
 		t.Fatal("sendAudit returned true with audit enabled and nil logger; must fail closed")
 	}
 }
@@ -108,7 +108,7 @@ func TestReconcileAuditInvalidPathFailsClosed(t *testing.T) {
 	}
 
 	conn, _ := drainConn(t)
-	if dc.sendAudit(conn, audit.ExecEntry("ali", "uptime", audit.ResultSuccess, 0, 1, audit.SourceDaemon)) {
+	if dc.sendAudit(conn, audit.ExecEntry("web-1", "uptime", audit.ResultSuccess, 0, 1, audit.SourceDaemon)) {
 		t.Fatal("sendAudit succeeded after fail-closed reconcile; must reject")
 	}
 }

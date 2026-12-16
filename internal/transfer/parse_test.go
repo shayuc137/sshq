@@ -12,12 +12,12 @@ func TestParseArgs(t *testing.T) {
 		wantDstP string
 		wantErr  bool
 	}{
-		{"local.txt", "ali:/tmp/", Upload, "", "local.txt", "ali", "/tmp/", false},
-		{"ali:/var/log/app.log", "./", Download, "ali", "/var/log/app.log", "", "./", false},
-		{"ali:/data/f.tar", "rn:/backup/", Relay, "ali", "/data/f.tar", "rn", "/backup/", false},
+		{"local.txt", "web-1:/tmp/", Upload, "", "local.txt", "web-1", "/tmp/", false},
+		{"web-1:/var/log/app.log", "./", Download, "web-1", "/var/log/app.log", "", "./", false},
+		{"web-1:/data/f.tar", "web-2:/backup/", Relay, "web-1", "/data/f.tar", "web-2", "/backup/", false},
 		{"./a", "./b", 0, "", "", "", "", true},
-		{"C:/Users/test.txt", "ali:/tmp/", Upload, "", "C:/Users/test.txt", "ali", "/tmp/", false},
-		{"C:\\data\\f.txt", "ali:/tmp/", Upload, "", "C:\\data\\f.txt", "ali", "/tmp/", false},
+		{"C:/Users/test.txt", "web-1:/tmp/", Upload, "", "C:/Users/test.txt", "web-1", "/tmp/", false},
+		{"C:\\data\\f.txt", "web-1:/tmp/", Upload, "", "C:\\data\\f.txt", "web-1", "/tmp/", false},
 	}
 
 	for _, tt := range tests {
@@ -51,7 +51,7 @@ func TestParseEndpoint(t *testing.T) {
 		wantAlias string
 		wantPath  string
 	}{
-		{"ali:/tmp/", "ali", "/tmp/"},
+		{"web-1:/tmp/", "web-1", "/tmp/"},
 		{"./local.txt", "", "./local.txt"},
 		{"/absolute/path", "", "/absolute/path"},
 		{"C:/Windows/file.txt", "", "C:/Windows/file.txt"},

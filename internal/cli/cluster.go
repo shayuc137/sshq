@@ -179,7 +179,7 @@ func aliasesFromHostsFlag(store *config.Store, hostsFlag string) ([]string, erro
 	}
 
 	if hasEmpty || len(aliases)+len(missing) == 0 {
-		return nil, output.Errorf("invalid --hosts value", "use comma-separated aliases, for example --hosts rn,wee").WithCode(output.CodeInvalidUsage)
+		return nil, output.Errorf("invalid --hosts value", "use comma-separated aliases, for example --hosts web-1,web-2").WithCode(output.CodeInvalidUsage)
 	}
 	if len(missing) > 0 {
 		return nil, output.Errorf("hosts not found: "+strings.Join(missing, ", "), "run 'sshq ls' to see available hosts").WithCode(output.CodeHostNotFound)

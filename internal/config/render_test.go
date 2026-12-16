@@ -20,7 +20,7 @@ func TestHostList_MarshalJSON_EmptyIsArray(t *testing.T) {
 }
 
 func TestHostList_MarshalJSON_LowercaseFields(t *testing.T) {
-	hl := HostList{{Alias: "rn", HostName: "1.2.3.4", User: "shayu", Port: "22"}}
+	hl := HostList{{Alias: "web-1", HostName: "1.2.3.4", User: "deploy", Port: "22"}}
 	b, err := json.Marshal(hl)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -32,7 +32,7 @@ func TestHostList_MarshalJSON_LowercaseFields(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("expected 1 host, got %d", len(got))
 	}
-	if got[0]["alias"] != "rn" || got[0]["hostname"] != "1.2.3.4" {
+	if got[0]["alias"] != "web-1" || got[0]["hostname"] != "1.2.3.4" {
 		t.Errorf("expected lowercase alias/hostname fields, got %s", b)
 	}
 }

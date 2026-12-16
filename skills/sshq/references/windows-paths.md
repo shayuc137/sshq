@@ -13,25 +13,25 @@ Auto-generated from `sshq docs --skill`. Do not edit manually.
 Use forward slashes in Windows remote paths. This keeps the alias:path boundary unambiguous and works with the SFTP path model:
 
 ~~~text
-company-win:C:/Users/support/Desktop/report.txt
-company-win:C:/Program Files/Support Tool/config.json
+win-1:C:/Users/support/Desktop/report.txt
+win-1:C:/Program Files/Support Tool/config.json
 ~~~
 
 Quote the complete endpoint when a path contains spaces. Add --mkdirs when the remote parent directory may not exist:
 
 ~~~bash
-sshq cp --mkdirs ./support.exe 'company-win:C:/Program Files/Support Tool/support.exe'
-sshq cp 'company-win:C:/Program Files/Support Tool/support.log' './support logs/'
+sshq cp --mkdirs ./support.exe 'win-1:C:/Program Files/Support Tool/support.exe'
+sshq cp 'win-1:C:/Program Files/Support Tool/support.log' './support logs/'
 ~~~
 
 A local Windows drive path such as C:/Temp/input.txt remains local; a remote Windows path always includes the alias prefix:
 
 ~~~bash
-sshq cp 'C:/Temp/input.txt' 'company-win:C:/Users/support/Desktop/input.txt'
+sshq cp 'C:/Temp/input.txt' 'win-1:C:/Users/support/Desktop/input.txt'
 ~~~
 
 For complex PowerShell expressions or paths containing PowerShell variables, put the script in a local .ps1 file:
 
 ~~~bash
-sshq exec company-win --script-file ./inspect-paths.ps1 --shell powershell
+sshq exec win-1 --script-file ./inspect-paths.ps1 --shell powershell
 ~~~
